@@ -1,0 +1,19 @@
+# Portable runtime data & caches
+data/
+.mygo/
+build/
+
+# Frontend build & dependencies
+frontend/dist/
+frontend/node_modules/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.log
+*.exe
+!internal/hpatch/bin/hpatchz_windows_amd64.exe
+*.tmp
+
+# Local agent tooling
+GEMINI.md

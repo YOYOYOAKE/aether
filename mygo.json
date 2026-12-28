@@ -1,0 +1,12 @@
+{
+  "name": "Aether",
+  "slug": "aether",
+  "identifier": "dev.yoake.aether",
+  "version": "0.1.0",
+  "devUrl": "http://localhost:5173",
+  "devCommand": "pnpm --dir frontend dev",
+  "buildCommand": "pnpm --dir frontend build",
+  "frontendDist": "frontend/dist",
+  "bindings": "frontend/src/mygo.ts",
+  "out": "build"
+}
