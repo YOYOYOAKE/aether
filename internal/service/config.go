@@ -16,10 +16,19 @@ import (
 
 // ConfigService exposes configuration, game metadata, and native file/directory pickers.
 type ConfigService struct {
-	store          *config.Store
-	registry       *games.Registry
-	dataDir        string
-	onThemeChanged func(theme string)
+	store             *config.Store
+	registry          *games.Registry
+	dataDir           string
+	onThemeChanged    func(theme string)
+	onMaterialChanged func(material string)
+}
+
+// SetOnMaterialChanged registers a callback invoked when window.material changes during SaveConfig.
+// It is a package-level helper so it is not exposed as an IPC method by mygo.BindAs.
+func SetOnMaterialChanged(s *ConfigService, fn func(material string)) {
+	if s != nil {
+		s.onMaterialChanged = fn
+	}
 }
 
 // NewConfigService creates a ConfigService backed by store and registry.
@@ -50,6 +59,9 @@ func (s *ConfigService) SaveConfig(cfg config.Config) (config.Config, error) {
 	saved := s.store.Get()
 	if saved.Theme != prev.Theme && s.onThemeChanged != nil {
 		s.onThemeChanged(saved.Theme)
+	}
+	if saved.Window.Material != prev.Window.Material && s.onMaterialChanged != nil {
+		s.onMaterialChanged(saved.Window.Material)
 	}
 	return saved, nil
 }

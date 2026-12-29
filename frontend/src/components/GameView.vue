@@ -1,41 +1,54 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   api,
   createDefaultGameConfig,
-  formatBytes,
   getFPSUnlockConfig,
   getRenderMode,
+  type BackgroundInfo,
   type Config,
-  type FPSUnlockConfig,
   type GameConfig,
   type GameMeta,
-  type GameStatus,
-  type TaskProgress,
-  type VersionInfo,
 } from '../api'
-import GachaView from './GachaView.vue'
+import { useGameTasks } from '../composables/useGameTasks'
+import {
+  UiBadge,
+  UiButton,
+  UiPanel,
+  UiProgress,
+} from './ui'
 
 const props = defineProps<{
   gameMeta: GameMeta
   config: Config
+  background?: BackgroundInfo
 }>()
 
 const emit = defineEmits<{
   'update-config': [cfg: Config]
-  'open-settings': []
+  'open-gacha': []
+  'open-game-settings': []
 }>()
 
-const activeTab = ref<'launch' | 'gacha'>('launch')
-const status = ref<GameStatus | null>(null)
-const versionInfo = ref<VersionInfo | null>(null)
-const taskProgress = ref<TaskProgress | null>(null)
-const busyAction = ref('')
-const feedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
+const {
+  statusByGame,
+  versionByGame,
+  taskByGame,
+  busyByGame,
+  setBusy,
+  refreshStatus: refreshSharedStatus,
+  startUpdate: runStartUpdate,
+  cancelTask,
+  dismissTask,
+  stageLabel,
+  isTaskRunningFor,
+  taskProgressPercent,
+  taskIsIndeterminate,
+  taskProgressMeta,
+} = useGameTasks()
 
-// FPS unlock confirmation modal state
-const showFpsModal = ref(false)
-const customFpsInput = ref('120')
+const feedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
+let feedbackTimer: ReturnType<typeof setTimeout> | null = null
 
 const gameId = computed(() => props.gameMeta.id)
 const caps = computed(() => props.gameMeta.capabilities)
@@ -44,226 +57,113 @@ const gameCfg = computed<GameConfig>(
   () => props.config.games[gameId.value] ?? createDefaultGameConfig(gameId.value),
 )
 
-const renderMode = computed(() => getRenderMode(gameCfg.value))
-const fpsUnlock = computed<FPSUnlockConfig>(() => getFPSUnlockConfig(gameCfg.value))
+const status = computed(() => statusByGame.value[gameId.value] ?? null)
+const versionInfo = computed(() => versionByGame.value[gameId.value] ?? null)
+const taskProgress = computed(() => taskByGame.value[gameId.value] ?? null)
+const busyAction = computed(() => busyByGame.value[gameId.value] ?? '')
 
-const RENDER_MODE_LABELS: Record<string, string> = {
-  vulkan: 'Vulkan 优先（推荐）',
-  dx11: 'DirectX 11 优先（显卡兼容性最佳）',
-}
-
-const STAGE_LABELS: Record<string, string> = {
-  fetching_manifest: '获取更新清单',
-  verifying: '校验文件',
-  downloading: '下载中',
-  extracting: '解压中',
-  staging: '准备更新文件',
-  patching: '应用差分补丁',
-  replacing: '写入游戏文件',
-  completed: '已完成',
-  cancelled: '已取消',
-  failed: '失败',
-}
-
-function renderModeLabel(mode: string): string {
-  return RENDER_MODE_LABELS[mode] ?? mode
-}
-
-function stageLabel(stage: string): string {
-  return STAGE_LABELS[stage] ?? (stage || '处理中')
-}
-
-const gameTitle = computed(() => `${props.gameMeta.name}（国服官服）`)
-
-const isProgressIndeterminate = computed(() => {
-  const p = taskProgress.value
-  return Boolean(p && p.totalFiles === 0 && p.totalBytes === 0)
-})
-
-const progressMetaText = computed(() => {
-  const p = taskProgress.value
-  if (!p) return ''
-  if (p.totalFiles === 0 && p.totalBytes === 0) return '处理中...'
-  const parts: string[] = []
-  if (p.totalFiles > 0) {
-    parts.push(`${p.completedFiles}/${p.totalFiles}`)
+function setFeedback(next: { type: 'ok' | 'warn' | 'err'; text: string } | null) {
+  if (feedbackTimer) {
+    clearTimeout(feedbackTimer)
+    feedbackTimer = null
   }
-  if (p.totalBytes > 0) {
-    parts.push(`${formatBytes(p.downloadedBytes)} / ${formatBytes(p.totalBytes)}`)
+  feedback.value = next
+  if (next && next.type === 'ok') {
+    feedbackTimer = setTimeout(() => {
+      feedback.value = null
+      feedbackTimer = null
+    }, 4500)
   }
-  if (p.speedBytesPerSec > 0) {
-    parts.push(`${formatBytes(p.speedBytesPerSec)}/s`)
-  }
-  return parts.join(' · ')
-})
+}
 
-const progressPercent = computed(() => {
+const isTaskRunning = computed(() => isTaskRunningFor(gameId.value))
+
+const showTaskStrip = computed(() => {
   const p = taskProgress.value
-  if (!p) return 0
-  if (p.totalBytes > 0) return Math.min(100, Math.round((p.downloadedBytes / p.totalBytes) * 100))
-  if (p.totalFiles > 0) return Math.min(100, Math.round((p.completedFiles / p.totalFiles) * 100))
-  return 0
+  if (!p) return false
+  return isTaskRunning.value || !p.done || Boolean(p.error)
 })
 
-const versionStatusLabel = computed(() => {
-  const s = versionInfo.value?.status
-  if (s === 'up_to_date') return { text: '已是最新', cls: 'ok' }
-  if (s === 'update_available') return { text: '有可用更新', cls: 'warn' }
-  if (s === 'not_installed') return { text: '未检测到安装', cls: 'warn' }
-  if (s === 'error') return { text: '检查失败', cls: 'err' }
-  return null
+const isProgressIndeterminate = computed(() => taskIsIndeterminate(taskProgress.value))
+
+const progressPercent = computed(() => taskProgressPercent(taskProgress.value))
+
+const progressMetaText = computed(() => taskProgressMeta(taskProgress.value))
+
+const hasAvailableUpdate = computed(() => versionInfo.value?.status === 'update_available')
+
+const primaryActionLabel = computed(() => {
+  if (status.value?.installed) {
+    if (busyAction.value === 'launch') return '启动中…'
+    return '启动游戏'
+  }
+  if (busyAction.value === 'detect') return '探测中…'
+  return '自动探测游戏'
 })
 
-async function refreshStatus() {
+async function refreshStatus(targetId = gameId.value) {
   try {
-    status.value = await api.launcher.getStatus(gameId.value)
+    await refreshSharedStatus(targetId)
   } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
   }
 }
 
 watch(
-  () => [gameId.value, gameCfg.value.gameDir],
-  () => {
-    feedback.value = null
-    versionInfo.value = null
-    taskProgress.value = null
-    if (!caps.value.gacha && activeTab.value === 'gacha') {
-      activeTab.value = 'launch'
-    }
-    void refreshStatus()
+  () => [gameId.value, gameCfg.value.gameDir] as const,
+  ([id]) => {
+    setFeedback(null)
+    void refreshStatus(id)
   },
   { immediate: true },
 )
-
-watch(
-  () => fpsUnlock.value.targetFPS,
-  (fps) => {
-    customFpsInput.value = String(fps || 120)
-  },
-  { immediate: true },
-)
-
-function patchGameCfg(patch: Partial<GameConfig>) {
-  emit('update-config', {
-    ...props.config,
-    games: {
-      ...props.config.games,
-      [gameId.value]: {
-        ...gameCfg.value,
-        ...patch,
-      },
-    },
-  })
-}
-
-function patchExtra(patch: Record<string, any>) {
-  patchGameCfg({
-    extra: {
-      ...(gameCfg.value.extra ?? {}),
-      ...patch,
-    },
-  })
-}
-
-function patchFpsUnlock(patch: Partial<FPSUnlockConfig>) {
-  patchExtra({
-    fpsUnlock: {
-      ...fpsUnlock.value,
-      ...patch,
-    },
-  })
-}
-
-function onToggleFpsUnlock(event: Event) {
-  const checked = (event.target as HTMLInputElement).checked
-  if (!checked) {
-    patchFpsUnlock({ enabled: false })
-    return
-  }
-  // Always require explicit confirmation dialog before enabling FPS unlock.
-  ;(event.target as HTMLInputElement).checked = false
-  showFpsModal.value = true
-}
-
-function confirmEnableFpsUnlock() {
-  showFpsModal.value = false
-  patchFpsUnlock({ enabled: true, acknowledgedRisk: true })
-}
-
-function cancelEnableFpsUnlock() {
-  showFpsModal.value = false
-}
-
-function setPresetFps(fps: number) {
-  customFpsInput.value = String(fps)
-  patchFpsUnlock({ targetFPS: fps })
-}
-
-function applyCustomFps() {
-  const val = Number.parseInt(customFpsInput.value, 10)
-  if (!Number.isFinite(val) || val < 60 || val > 360) {
-    feedback.value = { type: 'warn', text: '目标帧率请输入 60 ~ 360 之间的整数。' }
-    return
-  }
-  patchFpsUnlock({ targetFPS: val })
-  feedback.value = null
-}
-
-async function onRefreshStatus() {
-  busyAction.value = 'refresh'
-  feedback.value = null
-  try {
-    status.value = await api.launcher.getStatus(gameId.value)
-  } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
-  } finally {
-    busyAction.value = ''
-  }
-}
 
 async function onAutoDetect() {
-  busyAction.value = 'detect'
-  feedback.value = null
+  const id = gameId.value
+  const name = props.gameMeta.name
+  setBusy(id, 'detect')
+  setFeedback(null)
   try {
-    const res = await api.launcher.detectGame(gameId.value)
+    const res = await api.launcher.detectGame(id)
     if (!res.found) {
-      feedback.value = {
+      setFeedback({
         type: 'warn',
-        text: `未自动检测到${props.gameMeta.name}国服官服目录，请前往设置手动选择。`,
-      }
+        text: `未自动检测到${name}国服官服目录，请前往设置手动选择。`,
+      })
       return
     }
+    const current = props.config.games[id] ?? createDefaultGameConfig(id)
     const nextCfg: Config = {
       ...props.config,
       games: {
         ...props.config.games,
-        [gameId.value]: {
-          ...gameCfg.value,
-          gameDir: res.gameDir || gameCfg.value.gameDir,
-          launcherPath: res.launcherPath || gameCfg.value.launcherPath,
+        [id]: {
+          ...current,
+          gameDir: res.gameDir || current.gameDir,
+          launcherPath: res.launcherPath || current.launcherPath,
         },
       },
     }
     emit('update-config', nextCfg)
-    status.value = await api.launcher.getStatus(gameId.value)
-    feedback.value = { type: 'ok', text: `已检测到${props.gameMeta.name}路径。` }
+    await refreshStatus(id)
+    setFeedback({ type: 'ok', text: `已自动探测到${name}目录。` })
   } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
   } finally {
-    busyAction.value = ''
+    setBusy(id, '')
   }
 }
 
 async function onLaunchGame() {
-  busyAction.value = 'launch'
-  feedback.value = null
+  const id = gameId.value
+  setBusy(id, 'launch')
+  setFeedback(null)
   try {
     const saved = await api.config.saveConfig(props.config)
     emit('update-config', saved)
-    const cfg = saved.games[gameId.value] ?? gameCfg.value
+    const cfg = saved.games[id] ?? gameCfg.value
     const msg = await api.launcher.launchGame({
-      game: gameId.value,
+      game: id,
       runAsAdmin: cfg.runAsAdmin,
       borderless: cfg.borderless,
       width: Number(cfg.width) > 0 ? Number(cfg.width) : 0,
@@ -279,345 +179,550 @@ async function onLaunchGame() {
         ? getFPSUnlockConfig(cfg).acknowledgedRisk
         : false,
     })
-    feedback.value = { type: 'ok', text: msg || '已发起启动。' }
-    await refreshStatus()
+    setFeedback({ type: 'ok', text: msg || '已发起启动。' })
+    await refreshStatus(id)
   } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
   } finally {
-    busyAction.value = ''
+    setBusy(id, '')
   }
+}
+
+async function onPrimaryAction() {
+  if (!status.value?.installed) {
+    await onAutoDetect()
+    return
+  }
+  await onLaunchGame()
 }
 
 async function onOpenOfficialLauncher() {
-  busyAction.value = 'launcher'
-  feedback.value = null
+  const id = gameId.value
+  setBusy(id, 'launcher')
+  setFeedback(null)
   try {
-    await api.launcher.openOfficialLauncher(gameId.value)
-    feedback.value = { type: 'ok', text: '已打开官方启动器。' }
+    await api.launcher.openOfficialLauncher(id)
+    setFeedback({ type: 'ok', text: '已唤起官方启动器。' })
   } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
   } finally {
-    busyAction.value = ''
+    setBusy(id, '')
   }
 }
 
-async function onCheckUpdate() {
-  busyAction.value = 'check'
-  feedback.value = null
-  try {
-    versionInfo.value = await api.updater.checkUpdate(gameId.value)
-  } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
-  } finally {
-    busyAction.value = ''
-  }
-}
-
-async function onUpdateGame() {
-  busyAction.value = 'update'
-  feedback.value = null
-  taskProgress.value = null
-  let lastProgress: TaskProgress | null = null
-  try {
-    await api.updater.updateGame(gameId.value, (p) => {
-      lastProgress = p
-      taskProgress.value = p
-    })
-    if (!(lastProgress as TaskProgress | null)?.error) {
-      feedback.value = { type: 'ok', text: '更新完成。' }
-    }
-  } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
-  } finally {
-    busyAction.value = ''
-  }
-}
-
-async function onVerifyRepair() {
-  busyAction.value = 'verify'
-  feedback.value = null
-  taskProgress.value = null
-  let lastProgress: TaskProgress | null = null
-  try {
-    await api.updater.verifyAndRepair(gameId.value, (p) => {
-      lastProgress = p
-      taskProgress.value = p
-    })
-    if (!(lastProgress as TaskProgress | null)?.error) {
-      feedback.value = { type: 'ok', text: '校验与修复完成。' }
-    }
-  } catch (err) {
-    feedback.value = { type: 'err', text: err instanceof Error ? err.message : String(err) }
-  } finally {
-    busyAction.value = ''
+async function startUpdate(targetId = gameId.value) {
+  setFeedback(null)
+  const res = await runStartUpdate(targetId)
+  if (res.ok) {
+    setFeedback({ type: 'ok', text: '更新完成。' })
   }
 }
 
 async function onCancelTask() {
-  await api.updater.cancelTask(gameId.value)
+  await cancelTask(gameId.value)
 }
+
+function dismissTaskStrip() {
+  dismissTask(gameId.value)
+}
+
+onUnmounted(() => {
+  if (feedbackTimer) clearTimeout(feedbackTimer)
+})
 </script>
 
 <template>
-  <div>
-    <div class="page-header">
-      <h1 class="page-title">{{ gameTitle }}</h1>
-      <div class="tabs">
-        <button
-          class="tab-btn"
-          :class="{ active: activeTab === 'launch' }"
-          @click="activeTab = 'launch'"
+  <section class="hero-stage" aria-label="游戏主页">
+    <!-- Non-layout-shifting Floating Feedback Toast -->
+    <Transition name="fade">
+      <UiPanel
+        v-if="feedback"
+        variant="elevated"
+        padding="sm"
+        radius="md"
+        class="hero-toast"
+        role="status"
+      >
+        <span class="hero-toast__dot" :class="`is-${feedback.type}`" aria-hidden="true" />
+        <span class="hero-toast__text">{{ feedback.text }}</span>
+        <UiButton
+          variant="ghost"
+          size="sm"
+          icon-only
+          aria-label="关闭提示"
+          @click="setFeedback(null)"
         >
-          启动与更新
-        </button>
-        <button
-          v-if="caps.gacha"
-          class="tab-btn"
-          :class="{ active: activeTab === 'gacha' }"
-          @click="activeTab = 'gacha'"
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M4 4l8 8M12 4l-8 8"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+            />
+          </svg>
+        </UiButton>
+      </UiPanel>
+    </Transition>
+
+    <!-- Bottom HUD Overlay: Left Status + Live Task / Right Floating Dock -->
+    <div class="hero-hud">
+      <!-- Bottom-Left HUD (Aligned on exact centerline of 46px dock when idle) -->
+      <div class="hero-left" :class="{ 'has-task': showTaskStrip && taskProgress }">
+        <div
+          v-if="
+            status?.installed &&
+            (status?.version || (hasAvailableUpdate && versionInfo?.remoteVersion))
+          "
+          class="hero-badges"
         >
-          抽卡记录
-        </button>
-      </div>
-    </div>
+          <UiBadge v-if="status?.version" variant="glass" size="md" mono class="hud-version-badge">
+            v{{ status.version }}
+          </UiBadge>
 
-    <div v-if="feedback" class="notice" :class="feedback.type" style="margin-bottom: 12px">
-      {{ feedback.text }}
-    </div>
-
-    <template v-if="activeTab === 'launch'">
-      <!-- Game status & actions -->
-      <section class="card">
-        <div class="row between">
-          <div>
-            <div class="row">
-              <strong>游戏路径</strong>
-              <span v-if="status?.running" class="badge ok">运行中</span>
-              <span v-else-if="status?.installed" class="badge ok">已就绪</span>
-              <span v-else class="badge warn">未配置</span>
-              <span v-if="status?.version" class="badge">v{{ status.version }}</span>
-            </div>
-            <div class="mono muted" style="margin-top: 4px">
-              {{ gameCfg.gameDir || '尚未设置游戏目录' }}
-            </div>
-          </div>
-          <div class="row">
-            <button :disabled="Boolean(busyAction)" @click="onRefreshStatus">刷新状态</button>
-            <button v-if="!status?.installed" :disabled="Boolean(busyAction)" @click="onAutoDetect">
-              自动检测
-            </button>
-            <button v-if="!status?.installed" @click="emit('open-settings')">前往设置</button>
-            <button :disabled="Boolean(busyAction)" @click="onOpenOfficialLauncher">
-              打开官方启动器
-            </button>
-            <button
-              class="primary"
-              :disabled="Boolean(busyAction) || !status?.installed || status?.running"
-              @click="onLaunchGame"
-            >
-              {{ busyAction === 'launch' ? '启动中…' : status?.running ? '运行中' : '启动游戏' }}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Launch options -->
-      <section class="card">
-        <h3>启动参数</h3>
-        <div class="grid-2">
-          <div class="row">
-            <label class="field-inline">
-              <input
-                type="checkbox"
-                :checked="gameCfg.borderless"
-                @change="patchGameCfg({ borderless: ($event.target as HTMLInputElement).checked })"
-              />
-              无边框窗口
-            </label>
-            <label class="field-inline">
-              <input
-                type="checkbox"
-                :checked="gameCfg.runAsAdmin"
-                @change="patchGameCfg({ runAsAdmin: ($event.target as HTMLInputElement).checked })"
-              />
-              以管理员运行
-            </label>
-          </div>
-
-          <div class="field-inline">
-            <span class="label">分辨率</span>
-            <input
-              type="number"
-              style="width: 84px"
-              min="0"
-              placeholder="默认"
-              :value="gameCfg.width > 0 ? gameCfg.width : ''"
-              @change="
-                patchGameCfg({
-                  width: Math.max(0, Number(($event.target as HTMLInputElement).value.trim()) || 0),
-                })
-              "
-            />
-            <span>×</span>
-            <input
-              type="number"
-              style="width: 84px"
-              min="0"
-              placeholder="默认"
-              :value="gameCfg.height > 0 ? gameCfg.height : ''"
-              @change="
-                patchGameCfg({
-                  height: Math.max(
-                    0,
-                    Number(($event.target as HTMLInputElement).value.trim()) || 0,
-                  ),
-                })
-              "
-            />
-            <span class="muted">留空则沿用游戏内分辨率设置</span>
-          </div>
-        </div>
-
-        <div v-if="caps.renderModes && caps.renderModes.length > 0" class="field-inline" style="margin-top: 10px">
-          <span class="label">渲染模式</span>
-          <select
-            :value="renderMode"
-            @change="patchExtra({ renderMode: ($event.target as HTMLSelectElement).value })"
-          >
-            <option v-for="mode in caps.renderModes" :key="mode" :value="mode">
-              {{ renderModeLabel(mode) }}
-            </option>
-          </select>
-        </div>
-
-        <div class="field" style="margin-top: 10px">
-          <span class="label">附加启动参数（可选）</span>
-          <input
-            type="text"
-            :value="gameCfg.extraArgs"
-            placeholder="例如：-monitor 1"
-            @input="patchGameCfg({ extraArgs: ($event.target as HTMLInputElement).value })"
-          />
-        </div>
-      </section>
-
-      <!-- Capability-gated FPS Unlock -->
-      <section v-if="caps.fpsUnlock" class="card">
-        <div class="row between">
-          <h3>解锁帧率</h3>
-          <label class="field-inline">
-            <input
-              type="checkbox"
-              :checked="fpsUnlock.enabled"
-              @change="onToggleFpsUnlock"
-            />
-            <span>{{ fpsUnlock.enabled ? '已启用' : '默认关闭' }}</span>
-          </label>
-        </div>
-
-        <div class="row" style="margin-top: 8px">
-          <span class="label">目标帧率</span>
           <button
-            v-for="fps in [60, 90, 120]"
-            :key="fps"
-            :class="{ primary: fpsUnlock.targetFPS === fps }"
-            @click="setPresetFps(fps)"
+            v-if="hasAvailableUpdate && versionInfo?.remoteVersion"
+            type="button"
+            class="hud-update-trigger"
+            :disabled="Boolean(busyAction)"
+            @click="startUpdate()"
           >
-            {{ fps }}
+            <UiBadge variant="warn" size="md" mono>
+              新版本 v{{ versionInfo.remoteVersion }}
+            </UiBadge>
           </button>
-          <span class="label" style="margin-left: 4px">自定义</span>
-          <input
-            v-model="customFpsInput"
-            type="number"
-            min="60"
-            max="360"
-            style="width: 76px"
-            @keyup.enter="applyCustomFps"
-          />
-          <button @click="applyCustomFps">应用</button>
         </div>
 
-        <div class="notice warn">
-          开启需要管理员权限（启动时触发系统 UAC 提权），并会在游戏运行期间通过无界面后台进程（<code>Aether.exe genshin --fps-unlock</code>）修改运行中游戏进程内存，存在理论 ToS 风险。若游戏版本更新导致特征码不匹配，将自动安全退出且绝不盲写内存。
-        </div>
-      </section>
+        <!-- Inline Matte Elevated Task Progress Panel -->
+        <Transition name="fade">
+          <UiPanel
+            v-if="showTaskStrip && taskProgress"
+            variant="elevated"
+            padding="sm"
+            radius="md"
+            class="task-panel"
+          >
+            <div class="task-panel__top">
+              <div class="task-panel__stage">
+                <span class="task-panel__label">{{ stageLabel(taskProgress.stage) }}</span>
+                <span
+                  v-if="taskProgress.currentFile"
+                  class="task-panel__file mono"
+                >
+                  · {{ taskProgress.currentFile }}
+                </span>
+              </div>
 
-      <!-- Capability-gated Version check / update / verify -->
-      <section v-if="caps.updater" class="card">
-        <div class="row between">
-          <div class="row">
-            <h3 style="margin: 0">版本与校验</h3>
-            <span v-if="versionStatusLabel" class="badge" :class="versionStatusLabel.cls">
-              {{ versionStatusLabel.text }}
-            </span>
-          </div>
-          <div class="row">
-            <button :disabled="Boolean(busyAction)" @click="onCheckUpdate">检查更新</button>
-            <button
-              :disabled="Boolean(busyAction) || !status?.installed"
-              @click="onUpdateGame"
-            >
-              更新游戏
-            </button>
-            <button
-              :disabled="Boolean(busyAction) || !status?.installed"
-              @click="onVerifyRepair"
-            >
-              校验修复
-            </button>
-            <button
-              v-if="busyAction === 'update' || busyAction === 'verify'"
-              class="danger"
-              @click="onCancelTask"
-            >
-              取消
-            </button>
-          </div>
-        </div>
+              <div class="task-panel__right">
+                <span v-if="progressMetaText" class="task-panel__meta mono">
+                  {{ progressMetaText }}
+                </span>
+                <UiButton
+                  v-if="isTaskRunning"
+                  variant="danger"
+                  size="sm"
+                  @click="onCancelTask"
+                >
+                  取消
+                </UiButton>
+                <UiButton
+                  v-else
+                  variant="ghost"
+                  size="sm"
+                  icon-only
+                  aria-label="关闭进度条"
+                  @click="dismissTaskStrip"
+                >
+                  <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M4 4l8 8M12 4l-8 8"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </UiButton>
+              </div>
+            </div>
 
-        <div v-if="versionInfo" class="muted" style="margin-top: 8px">
-          本地版本：{{ versionInfo.localVersion || '未知' }} / 最新版本：{{ versionInfo.remoteVersion || '未知' }}
-          <div v-if="versionInfo.error" class="notice err">{{ versionInfo.error }}</div>
-          <div v-if="versionInfo.fallbackHint" class="notice warn">
-            {{ versionInfo.fallbackHint }}
-          </div>
-        </div>
+            <UiProgress
+              :value="progressPercent"
+              :indeterminate="isProgressIndeterminate"
+              :optical="!taskProgress.error"
+              :tone="taskProgress.error ? 'danger' : 'accent'"
+              size="sm"
+            />
 
-        <div v-if="taskProgress" style="margin-top: 10px">
-          <div class="row between muted" style="margin-bottom: 4px">
-            <span>
-              {{ stageLabel(taskProgress.stage) }}
-              <template v-if="taskProgress.currentFile"> · {{ taskProgress.currentFile }}</template>
-            </span>
-            <span>{{ progressMetaText }}</span>
-          </div>
-          <div class="progress" :class="{ indeterminate: isProgressIndeterminate }">
-            <span :style="isProgressIndeterminate ? undefined : { width: `${progressPercent}%` }" />
-          </div>
-          <div v-if="taskProgress.error" class="notice err">
-            {{ taskProgress.error }}（如持续失败建议使用“打开官方启动器”兜底）
-          </div>
-        </div>
-      </section>
-    </template>
+            <div v-if="taskProgress.error" class="task-panel__error">
+              <span class="task-panel__error-text selectable">{{ taskProgress.error }}</span>
+              <UiButton variant="subtle" size="sm" @click="onOpenOfficialLauncher">
+                打开官方启动器
+              </UiButton>
+            </div>
+          </UiPanel>
+        </Transition>
+      </div>
 
-    <GachaView v-else-if="caps.gacha" :game-meta="gameMeta" />
+      <!-- Bottom-Right Floating Dock (46px Independent Pill Controls) -->
+      <div class="hero-dock">
+        <UiButton
+          v-if="caps.gacha"
+          variant="glass"
+          size="lg"
+          pill
+          class="dock-pill-btn"
+          @click="emit('open-gacha')"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polygon
+              points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+            />
+          </svg>
+          <span>抽卡记录</span>
+        </UiButton>
 
-    <!-- FPS Unlock Risk Warning Modal -->
-    <div v-if="showFpsModal" class="modal-backdrop" @click.self="cancelEnableFpsUnlock">
-      <div class="modal">
-        <h3>确认启用{{ gameMeta.name }}解锁帧率？</h3>
-        <p>启用前请了解以下风险与行为说明：</p>
-        <ul>
-          <li>需要管理员权限（启动时将触发系统 <strong>UAC 提权</strong>）。</li>
-          <li>游戏运行期间将通过无界面后台进程（<code>Aether.exe genshin --fps-unlock</code>）修改运行中 <code>{{ gameMeta.exeName }}</code> 进程内存，存在<strong>理论上的服务条款（ToS）风险</strong>，请自行承担。</li>
-          <li>若游戏版本更新导致特征码不匹配，将自动安全退出且<strong>绝不盲写内存</strong>。</li>
-        </ul>
-        <div class="row" style="justify-content: flex-end">
-          <button @click="cancelEnableFpsUnlock">取消</button>
-          <button class="primary" @click="confirmEnableFpsUnlock">我已知晓风险并启用</button>
-        </div>
+        <UiButton
+          variant="glass"
+          size="lg"
+          pill
+          icon-only
+          class="dock-pill-btn dock-icon-btn"
+          aria-label="游戏设置"
+          @click="emit('open-game-settings')"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.85"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+            />
+          </svg>
+        </UiButton>
+
+        <UiButton
+          v-if="status?.installed && hasAvailableUpdate"
+          variant="glass"
+          size="lg"
+          pill
+          class="dock-pill-btn"
+          :disabled="Boolean(busyAction)"
+          @click="startUpdate()"
+        >
+          更新游戏
+        </UiButton>
+
+        <!-- Seamless Independent Primary Action Pill -->
+        <UiButton
+          v-if="status?.installed && status?.running"
+          variant="glass"
+          size="lg"
+          pill
+          disabled
+          class="dock-primary-btn dock-primary-btn--running"
+        >
+          <span class="dock-live-dot" aria-hidden="true" />
+          <span>游戏运行中</span>
+        </UiButton>
+
+        <UiButton
+          v-else
+          variant="accent"
+          size="lg"
+          pill
+          class="dock-primary-btn"
+          :loading="busyAction === 'launch' || busyAction === 'detect'"
+          :disabled="Boolean(busyAction)"
+          @click="onPrimaryAction"
+        >
+          <svg
+            v-if="status?.installed && busyAction !== 'launch'"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              d="M4.2 2.8a.9.9 0 0 1 1.35-.78l7.6 4.7a.9.9 0 0 1 0 1.56l-7.6 4.7A.9.9 0 0 1 4.2 12.2V2.8Z"
+            />
+          </svg>
+          <svg
+            v-else-if="!status?.installed && busyAction !== 'detect'"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.1"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <span>{{ primaryActionLabel }}</span>
+        </UiButton>
       </div>
     </div>
-  </div>
+  </section>
 </template>
+
+<style scoped>
+.hero-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* Floating Feedback Toast */
+.hero-toast {
+  position: fixed;
+  top: 56px;
+  right: 24px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(460px, calc(100vw - 48px));
+  padding: 7px 8px 7px 14px;
+}
+
+.hero-toast__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.hero-toast__dot.is-ok {
+  background-color: var(--ae-ok);
+}
+
+.hero-toast__dot.is-warn {
+  background-color: var(--ae-warn);
+}
+
+.hero-toast__dot.is-err {
+  background-color: var(--ae-danger);
+}
+
+.hero-toast__text {
+  font-size: var(--ae-text-sm);
+  color: var(--ae-text-primary);
+  line-height: 1.4;
+}
+
+/* ==========================================================================
+   Bottom HUD Overlay
+   ========================================================================== */
+.hero-hud {
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  bottom: 26px;
+  z-index: 10;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  pointer-events: none;
+}
+
+.hero-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-height: 46px;
+  min-width: 0;
+  max-width: min(460px, 48vw);
+  pointer-events: auto;
+}
+
+.hero-left.has-task {
+  justify-content: flex-end;
+}
+
+.hero-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hud-version-badge {
+  background-color: var(--ae-acrylic);
+  backdrop-filter: var(--ae-blur-acrylic);
+  -webkit-backdrop-filter: var(--ae-blur-acrylic);
+  box-shadow: var(--ae-shadow-sm);
+}
+
+.hud-update-trigger {
+  appearance: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  border-radius: var(--ae-r-pill);
+  transition: transform var(--ae-dur-fast) var(--ae-ease), opacity var(--ae-dur-fast) var(--ae-ease);
+}
+
+.hud-update-trigger:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.hud-update-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Inline Matte Elevated Task Panel */
+.task-panel {
+  width: min(440px, 46vw);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.task-panel__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.task-panel__stage {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--ae-text-sm);
+  color: var(--ae-text-primary);
+}
+
+.task-panel__label {
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.task-panel__file {
+  color: var(--ae-text-tertiary);
+  font-size: var(--ae-text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-panel__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.task-panel__meta {
+  font-size: var(--ae-text-xs);
+  color: var(--ae-text-secondary);
+  white-space: nowrap;
+}
+
+.task-panel__error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.task-panel__error-text {
+  font-size: var(--ae-text-xs);
+  color: var(--ae-danger);
+  line-height: 1.4;
+}
+
+/* Bottom-Right Floating Dock (46px unified height) */
+.hero-dock {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  flex-shrink: 0;
+  pointer-events: auto;
+}
+
+.dock-pill-btn {
+  height: 46px;
+  background-color: var(--ae-acrylic);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: var(--ae-shadow-md);
+}
+
+.dock-pill-btn:hover:not(:disabled) {
+  background-color: var(--ae-acrylic-hover);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.dock-pill-btn:active:not(:disabled) {
+  background-color: var(--ae-acrylic-strong);
+}
+
+.hero-dock .dock-pill-btn.dock-icon-btn {
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.dock-icon-btn :deep(svg) {
+  width: 17px;
+  height: 17px;
+}
+
+.dock-primary-btn {
+  height: 46px;
+  min-width: 156px;
+  padding: 0 26px;
+  box-shadow: var(--ae-shadow-capsule);
+}
+
+.dock-primary-btn--running {
+  padding: 0 22px;
+  background-color: rgba(16, 21, 32, 0.78);
+  border-color: rgba(255, 255, 255, 0.10);
+  color: var(--ae-text-primary);
+  box-shadow: var(--ae-shadow-capsule);
+}
+
+.dock-primary-btn--running:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.dock-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--ae-ok);
+  box-shadow: 0 0 8px rgba(70, 184, 129, 0.7);
+  flex-shrink: 0;
+  animation: ae-pulse-dot 2.2s ease-in-out infinite;
+}
+</style>

@@ -4,6 +4,15 @@ import { bind, type Channel } from "mygo-runtime";
 
 // ---- Types ----
 
+/** BackgroundInfo describes the resolved background image for a game view. */
+export interface BackgroundInfo {
+  gameId: string;
+  dataUrl: string;
+  isCustom: boolean;
+  /** "custom", "official", "" */
+  source: string;
+}
+
 export interface Capabilities {
   launch: boolean;
   gacha: boolean;
@@ -141,6 +150,7 @@ export interface WindowConfig {
   closeAction: string;
   afterLaunch: string;
   reopenAfterGameExit: boolean;
+  material: string;
 }
 
 // ---- Services ----
@@ -238,4 +248,19 @@ export const UpdaterService = {
   updateGame: bind<[string, Channel<TaskProgress>], void>("UpdaterService.UpdateGame", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
   /** VerifyAndRepair verifies game files and repairs missing or corrupted files for gameID. */
   verifyAndRepair: bind<[string, Channel<TaskProgress>], void>("UpdaterService.VerifyAndRepair", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
+} as const;
+
+/** BackgroundService fetches, caches, and exposes per-game background images. */
+export const BackgroundService = {
+  /**
+   * GetBackground resolves the background image for gameID:
+   *  1. Custom background configured in extra["customBackground"]
+   *  2. Cached official static image (with asynchronous background refresh)
+   *  3. Synchronous fetch of official static image (gracefully falling back to empty DataURL if offline)
+   */
+  getBackground: bind<[string], BackgroundInfo>("BackgroundService.GetBackground", (gameID: string) => [gameID]),
+  /** PickCustomBackground opens a native image picker and saves the selection to extra["customBackground"]. */
+  pickCustomBackground: bind<[string], BackgroundInfo>("BackgroundService.PickCustomBackground", (gameID: string) => [gameID]),
+  /** ResetBackground clears any custom background override and returns the official/cached background. */
+  resetBackground: bind<[string], BackgroundInfo>("BackgroundService.ResetBackground", (gameID: string) => [gameID]),
 } as const;

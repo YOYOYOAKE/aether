@@ -14,8 +14,8 @@ func TestDefaultValues(t *testing.T) {
 	if cfg.LastGame != GameGenshin {
 		t.Fatalf("LastGame = %q, want %q", cfg.LastGame, GameGenshin)
 	}
-	if cfg.Theme != ThemeSystem {
-		t.Fatalf("Theme = %q, want %q", cfg.Theme, ThemeSystem)
+	if cfg.Theme != ThemeDark {
+		t.Fatalf("Theme = %q, want %q", cfg.Theme, ThemeDark)
 	}
 	if cfg.Window.CloseAction != CloseActionQuit {
 		t.Fatalf("CloseAction = %q, want %q", cfg.Window.CloseAction, CloseActionQuit)
@@ -23,8 +23,14 @@ func TestDefaultValues(t *testing.T) {
 	if cfg.Window.AfterLaunch != AfterLaunchTray {
 		t.Fatalf("AfterLaunch = %q, want %q", cfg.Window.AfterLaunch, AfterLaunchTray)
 	}
+	if cfg.Window.Material != MaterialMica {
+		t.Fatalf("Material = %q, want %q", cfg.Window.Material, MaterialMica)
+	}
 	if !cfg.Window.ReopenAfterGameExit {
 		t.Fatalf("ReopenAfterGameExit = false, want true")
+	}
+	if cfg.Window.Material != MaterialMica {
+		t.Fatalf("Material = %q, want %q", cfg.Window.Material, MaterialMica)
 	}
 	if cfg.Download.MaxConcurrency != 4 {
 		t.Fatalf("MaxConcurrency = %d, want 4", cfg.Download.MaxConcurrency)
@@ -91,6 +97,7 @@ func TestNormalizeGamesMap(t *testing.T) {
 			CloseAction:         "invalid",
 			AfterLaunch:         "invalid",
 			ReopenAfterGameExit: true,
+			Material:            "glass",
 		},
 		Download: DownloadConfig{
 			MaxConcurrency: 0,
@@ -106,14 +113,17 @@ func TestNormalizeGamesMap(t *testing.T) {
 	if cfg.LastGame != GameGenshin {
 		t.Fatalf("LastGame = %q, want %q", cfg.LastGame, GameGenshin)
 	}
-	if cfg.Theme != ThemeSystem {
-		t.Fatalf("Theme = %q, want %q", cfg.Theme, ThemeSystem)
+	if cfg.Theme != ThemeDark {
+		t.Fatalf("Theme = %q, want %q", cfg.Theme, ThemeDark)
 	}
 	if cfg.Window.CloseAction != CloseActionQuit {
 		t.Fatalf("CloseAction = %q, want %q", cfg.Window.CloseAction, CloseActionQuit)
 	}
 	if cfg.Window.AfterLaunch != AfterLaunchTray {
 		t.Fatalf("AfterLaunch = %q, want %q", cfg.Window.AfterLaunch, AfterLaunchTray)
+	}
+	if cfg.Window.Material != MaterialMica {
+		t.Fatalf("Material = %q, want %q", cfg.Window.Material, MaterialMica)
 	}
 	if cfg.Download.MaxConcurrency != 4 {
 		t.Fatalf("MaxConcurrency = %d, want 4", cfg.Download.MaxConcurrency)
@@ -152,7 +162,7 @@ func TestLoadMissingFileReturnsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() unexpected error: %v", err)
 	}
-	if cfg.LastGame != GameGenshin || cfg.Theme != ThemeSystem || cfg.Window.AfterLaunch != AfterLaunchTray {
+	if cfg.LastGame != GameGenshin || cfg.Theme != ThemeDark || cfg.Window.AfterLaunch != AfterLaunchTray {
 		t.Fatalf("Load() = %+v, want defaults", cfg)
 	}
 }
@@ -168,6 +178,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	want.Window.CloseAction = CloseActionTray
 	want.Window.AfterLaunch = AfterLaunchQuit
 	want.Window.ReopenAfterGameExit = true // should normalize to false on Save
+	want.Window.Material = MaterialAcrylic
 	want.Download.MaxConcurrency = 8
 	want.Download.SpeedLimitKBps = 20480
 	want.Games[GameGenshin] = GameConfig{
@@ -207,7 +218,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if got.LastGame != GameEndfield || got.Theme != ThemeDark {
 		t.Fatalf("Load() header mismatch: %+v", got)
 	}
-	if got.Window.CloseAction != CloseActionTray || got.Window.AfterLaunch != AfterLaunchQuit || got.Window.ReopenAfterGameExit {
+	if got.Window.CloseAction != CloseActionTray || got.Window.AfterLaunch != AfterLaunchQuit || got.Window.ReopenAfterGameExit || got.Window.Material != MaterialAcrylic {
 		t.Fatalf("Load() window mismatch: %+v", got.Window)
 	}
 	if got.Download.MaxConcurrency != 8 || got.Download.SpeedLimitKBps != 20480 {
@@ -249,14 +260,17 @@ func TestLoadPartialJSONPreservesDefaults(t *testing.T) {
 	if cfg.LastGame != GameGenshin {
 		t.Fatalf("LastGame = %q, want %q", cfg.LastGame, GameGenshin)
 	}
-	if cfg.Theme != ThemeSystem {
-		t.Fatalf("Theme = %q, want %q", cfg.Theme, ThemeSystem)
+	if cfg.Theme != ThemeDark {
+		t.Fatalf("Theme = %q, want %q", cfg.Theme, ThemeDark)
 	}
 	if cfg.Window.CloseAction != CloseActionQuit {
 		t.Fatalf("CloseAction = %q, want %q", cfg.Window.CloseAction, CloseActionQuit)
 	}
 	if cfg.Window.AfterLaunch != AfterLaunchQuit || cfg.Window.ReopenAfterGameExit {
 		t.Fatalf("Window = %+v, want quit + reopen=false", cfg.Window)
+	}
+	if cfg.Window.Material != MaterialMica {
+		t.Fatalf("Material = %q, want %q", cfg.Window.Material, MaterialMica)
 	}
 	if cfg.Download.MaxConcurrency != 4 {
 		t.Fatalf("MaxConcurrency = %d, want 4", cfg.Download.MaxConcurrency)

@@ -5,11 +5,13 @@
 
 import { Channel, isMyGo } from 'mygo-runtime'
 import {
+  BackgroundService as GoBackgroundService,
   ConfigService as GoConfigService,
   GachaService as GoGachaService,
   LauncherService as GoLauncherService,
   UpdaterService as GoUpdaterService,
   WindowService as GoWindowService,
+  type BackgroundInfo as GoBackgroundInfo,
   type Config as GoConfig,
   type GameConfig as GoGameConfig,
   type GameMeta as GoGameMeta,
@@ -19,6 +21,7 @@ import {
 
 export type GameId = string
 export type ThemeMode = 'system' | 'light' | 'dark'
+export type WindowMaterial = 'mica' | 'acrylic' | 'solid'
 export type CloseAction = 'quit' | 'tray'
 export type AfterLaunchAction = 'quit' | 'tray' | 'none'
 export type GachaCredentialMode = 'webcache' | 'memory_input'
@@ -44,6 +47,7 @@ export interface WindowConfig {
   closeAction: CloseAction
   afterLaunch: AfterLaunchAction
   reopenAfterGameExit: boolean
+  material: WindowMaterial
 }
 
 export interface DownloadConfig {
@@ -173,6 +177,13 @@ export interface TaskProgress {
   error?: string
 }
 
+export interface BackgroundInfo {
+  gameId: string
+  dataUrl: string
+  isCustom: boolean
+  source: string
+}
+
 export interface WindowService {
   reveal(): Promise<void>
 }
@@ -213,6 +224,12 @@ export interface UpdaterService {
   cancelTask(game: GameId): Promise<void>
 }
 
+export interface BackgroundService {
+  getBackground(gameId: GameId): Promise<BackgroundInfo>
+  pickCustomBackground(gameId: GameId): Promise<BackgroundInfo>
+  resetBackground(gameId: GameId): Promise<BackgroundInfo>
+}
+
 export interface AetherAPI {
   isPreview: boolean
   window: WindowService
@@ -220,6 +237,7 @@ export interface AetherAPI {
   launcher: LauncherService
   gacha: GachaService
   updater: UpdaterService
+  background: BackgroundService
 }
 
 export const DEFAULT_GAME_METAS: GameMeta[] = [
@@ -306,6 +324,7 @@ export function createDefaultConfig(): Config {
       closeAction: 'quit',
       afterLaunch: 'tray',
       reopenAfterGameExit: true,
+      material: 'mica',
     },
     download: {
       maxConcurrency: 4,
@@ -329,6 +348,20 @@ export function getFPSUnlockConfig(cfg?: GameConfig): FPSUnlockConfig {
 
 export function getRenderMode(cfg?: GameConfig): string {
   return cfg?.extra?.renderMode === 'dx11' ? 'dx11' : 'vulkan'
+}
+
+function normalizeMaterial(raw?: string): WindowMaterial {
+  if (raw === 'acrylic' || raw === 'solid') return raw
+  return 'mica'
+}
+
+function normalizeBackground(raw: GoBackgroundInfo | null | undefined, gameId: string): BackgroundInfo {
+  return {
+    gameId: raw?.gameId || gameId,
+    dataUrl: raw?.dataUrl || '',
+    isCustom: Boolean(raw?.isCustom),
+    source: raw?.source || 'fallback',
+  }
 }
 
 function emptySummary(game: GameId): GameSummary {
@@ -439,6 +472,7 @@ function normalizeConfig(raw: GoConfig): Config {
     raw.window?.afterLaunch === 'quit' || raw.window?.afterLaunch === 'none'
       ? raw.window.afterLaunch
       : 'tray'
+  const material = normalizeMaterial(raw.window?.material)
   const games: Record<string, GameConfig> = {}
   for (const [id, g] of Object.entries(raw.games ?? {})) {
     games[id] = {
@@ -460,6 +494,7 @@ function normalizeConfig(raw: GoConfig): Config {
       closeAction,
       afterLaunch,
       reopenAfterGameExit: afterLaunch === 'quit' ? false : Boolean(raw.window?.reopenAfterGameExit),
+      material,
     },
     download: {
       maxConcurrency: raw.download?.maxConcurrency || 4,
@@ -492,6 +527,7 @@ function toGoConfig(cfg: Config): GoConfig {
       afterLaunch: cfg.window.afterLaunch,
       reopenAfterGameExit:
         cfg.window.afterLaunch === 'quit' ? false : cfg.window.reopenAfterGameExit,
+      material: normalizeMaterial(cfg.window.material),
     },
     download: {
       maxConcurrency: cfg.download.maxConcurrency,
@@ -673,17 +709,38 @@ function createMyGoAPI(): AetherAPI {
         await GoUpdaterService.cancelTask(game)
       },
     },
+    background: {
+      async getBackground(gameId) {
+        const info = await GoBackgroundService.getBackground(gameId)
+        return normalizeBackground(info, gameId)
+      },
+      async pickCustomBackground(gameId) {
+        const info = await GoBackgroundService.pickCustomBackground(gameId)
+        return normalizeBackground(info, gameId)
+      },
+      async resetBackground(gameId) {
+        const info = await GoBackgroundService.resetBackground(gameId)
+        return normalizeBackground(info, gameId)
+      },
+    },
   }
 }
 
+function clonePlain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
 function normalizePreviewConfig(cfg: Config): Config {
-  const next = structuredClone(cfg)
+  const next = clonePlain(cfg)
   if (!next.window) {
     next.window = {
       closeAction: 'quit',
       afterLaunch: 'tray',
       reopenAfterGameExit: true,
+      material: 'mica',
     }
+  } else {
+    next.window.material = normalizeMaterial(next.window.material)
   }
   if (next.window.afterLaunch === 'quit') {
     next.window.reopenAfterGameExit = false
@@ -769,14 +826,14 @@ function createPreviewAPI(): AetherAPI {
     },
     config: {
       async getConfig() {
-        return structuredClone(state)
+        return clonePlain(state)
       },
       async saveConfig(cfg) {
         state = normalizePreviewConfig(cfg)
-        return structuredClone(state)
+        return clonePlain(state)
       },
       async listGames() {
-        return structuredClone(DEFAULT_GAME_METAS)
+        return clonePlain(DEFAULT_GAME_METAS)
       },
       async getDataDir() {
         return './data (浏览器预览模式)'
@@ -803,7 +860,7 @@ function createPreviewAPI(): AetherAPI {
           gameDir: cfg.gameDir,
           exePath: cfg.gameDir ? `${cfg.gameDir}\\${exe}` : '',
           launcherPath: cfg.launcherPath,
-          version: cfg.gameDir ? (game === 'genshin' ? '5.4.0' : '1.0.0') : '',
+          version: cfg.gameDir ? (game === 'genshin' ? '7.3.0' : '1.0.0') : '',
         }
       },
       async detectGame(game) {
@@ -833,10 +890,10 @@ function createPreviewAPI(): AetherAPI {
     },
     gacha: {
       async getSummary(game) {
-        return structuredClone(summaries[game] ?? emptySummary(game))
+        return clonePlain(summaries[game] ?? emptySummary(game))
       },
       async getSummaryForUID(game, uid) {
-        const base = structuredClone(summaries[game] ?? emptySummary(game))
+        const base = clonePlain(summaries[game] ?? emptySummary(game))
         if (uid) base.uid = uid
         return base
       },
@@ -860,10 +917,10 @@ function createPreviewAPI(): AetherAPI {
           message: '预览模式：同步完成（无真实请求）',
           done: true,
         })
-        return structuredClone(summaries.genshin)
+        return clonePlain(summaries.genshin)
       },
       async importGenshinUIGF() {
-        return structuredClone(summaries.genshin)
+        return clonePlain(summaries.genshin)
       },
       async exportGenshinUIGF(uid = '') {
         return uid
@@ -877,7 +934,7 @@ function createPreviewAPI(): AetherAPI {
           pool: '',
           page: 0,
           fetched: 0,
-          message: '预览模式：模拟读取本地日志…',
+          message: '预览模式：模拟网页登录同步…',
           done: false,
         })
         await sleep(250)
@@ -890,7 +947,7 @@ function createPreviewAPI(): AetherAPI {
           message: '预览模式：同步完成（凭证仅内存使用）',
           done: true,
         })
-        return structuredClone(summaries.endfield)
+        return clonePlain(summaries.endfield)
       },
       async syncEndfieldWithInput(rawInput, onProgress) {
         if (!rawInput.trim()) {
@@ -905,10 +962,10 @@ function createPreviewAPI(): AetherAPI {
           message: '预览模式：已使用内存凭证完成模拟同步，输入已清空。',
           done: true,
         })
-        return structuredClone(summaries.endfield)
+        return clonePlain(summaries.endfield)
       },
       async importEndfieldJSON() {
-        return structuredClone(summaries.endfield)
+        return clonePlain(summaries.endfield)
       },
       async exportEndfieldJSON(uid = '') {
         return uid
@@ -923,26 +980,37 @@ function createPreviewAPI(): AetherAPI {
           return {
             game,
             localVersion: '',
-            remoteVersion: game === 'genshin' ? '5.4.0' : '1.0.0',
+            remoteVersion: game === 'genshin' ? '7.3.0' : '1.0.0',
             status: 'not_installed',
-            fallbackHint: '请先在设置中配置游戏目录，或点击自动检测。',
+            fallbackHint: '请先在设置中配置游戏目录，或点击自动探测。',
           }
         }
         return {
           game,
-          localVersion: game === 'genshin' ? '5.4.0' : '1.0.0',
-          remoteVersion: game === 'genshin' ? '5.4.0' : '1.0.0',
+          localVersion: game === 'genshin' ? '7.3.0' : '1.0.0',
+          remoteVersion: game === 'genshin' ? '7.3.0' : '1.0.0',
           status: 'up_to_date',
         }
       },
       async updateGame(game, onProgress) {
-        await simulateTask(game, 'updating', onProgress)
+        await simulateTask(game, 'downloading', onProgress)
       },
       async verifyAndRepair(game, onProgress) {
         await simulateTask(game, 'verifying', onProgress)
       },
       async cancelTask(game) {
         cancelled.add(game)
+      },
+    },
+    background: {
+      async getBackground(gameId) {
+        return { gameId, dataUrl: '', isCustom: false, source: 'fallback' }
+      },
+      async pickCustomBackground(gameId) {
+        return { gameId, dataUrl: '', isCustom: false, source: 'fallback' }
+      },
+      async resetBackground(gameId) {
+        return { gameId, dataUrl: '', isCustom: false, source: 'fallback' }
       },
     },
   }

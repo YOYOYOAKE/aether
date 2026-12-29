@@ -79,10 +79,12 @@ func main() {
 
 	state.windowSvc = service.NewWindowService(state.revealCurrentWindow)
 	configSvc := service.NewConfigService(store, registry, dataDir, state.applyTheme)
+	service.SetOnMaterialChanged(configSvc, state.applyMaterial)
 	launcherSvc := service.NewLauncherService(store, registry, state)
 	gachaSvc := service.NewGachaService(store, registry, dataDir)
 	service.SetEndfieldLoginFetcher(gachaSvc, service.NewHypergryphEphemeralLoginFetcher(state.currentMainWindow))
 	updaterSvc := service.NewUpdaterService(store, registry, dataDir)
+	bgSvc := service.NewBackgroundService(store, dataDir)
 	state.updaterSvc = updaterSvc
 
 	mygo.BindAs("WindowService", state.windowSvc)
@@ -90,6 +92,7 @@ func main() {
 	mygo.BindAs("LauncherService", launcherSvc)
 	mygo.BindAs("GachaService", gachaSvc)
 	mygo.BindAs("UpdaterService", updaterSvc)
+	mygo.BindAs("BackgroundService", bgSvc)
 
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 		_, _ = args, workingDir
@@ -185,36 +188,50 @@ func (a *appState) setupTray() error {
 	return nil
 }
 
-func (a *appState) isDarkTheme(theme string) bool {
-	switch theme {
-	case config.ThemeDark:
-		return true
-	case config.ThemeLight:
-		return false
-	default:
-		return mygo.Theme.IsDark()
-	}
-}
+func (a *appState) applyTheme(_ string) {
+	// Aether uses a unified Dark Optical Fluent UI; keep the native frame dark
+	// regardless of legacy config values to avoid any white flash.
+	mygo.Theme.SetSource(mygo.ThemeDark)
 
-func (a *appState) applyTheme(theme string) {
-	switch theme {
-	case config.ThemeLight:
-		mygo.Theme.SetSource(mygo.ThemeLight)
-	case config.ThemeDark:
-		mygo.Theme.SetSource(mygo.ThemeDark)
-	default:
-		mygo.Theme.SetSource(mygo.ThemeSystem)
-	}
-
-	dark := a.isDarkTheme(theme)
 	mygo.RunOnMain(func() {
 		a.mu.Lock()
 		win := a.win
 		a.mu.Unlock()
 		if win != nil {
 			if hwnd := win.NativeHandle(); hwnd != 0 {
-				_ = win32.SetWindowDarkFrame(hwnd, dark)
+				_ = win32.SetWindowDarkFrame(hwnd, true)
 			}
+		}
+	})
+}
+
+const solidWindowBg = "#0c1018"
+
+func materialToVibrancy(material string) mygo.Vibrancy {
+	switch material {
+	case config.MaterialAcrylic:
+		return mygo.VibrancyAcrylic
+	case config.MaterialSolid:
+		return mygo.VibrancyNone
+	default:
+		return mygo.VibrancyMica
+	}
+}
+
+func (a *appState) applyMaterial(material string) {
+	vibrancy := materialToVibrancy(material)
+	mygo.RunOnMain(func() {
+		a.mu.Lock()
+		win := a.win
+		a.mu.Unlock()
+		if win == nil {
+			return
+		}
+		win.SetVibrancy(vibrancy)
+		if material == config.MaterialSolid {
+			win.SetBackgroundColor(solidWindowBg)
+		} else {
+			win.SetBackgroundColor("transparent")
 		}
 	})
 }
@@ -249,23 +266,38 @@ func (a *appState) ShowMainWindow() {
 			return
 		}
 
-		win = mygo.NewWindow(mygo.WindowOptions{
+		cfg := a.store.Get()
+		opts := mygo.WindowOptions{
 			Title:             "Aether",
 			URL:               "/",
-			Width:             960,
-			Height:            640,
-			MinWidth:          760,
-			MinHeight:         520,
+			Width:             1120,
+			Height:            660,
+			MinWidth:          1120,
+			MinHeight:         660,
+			MaxWidth:          1120,
+			MaxHeight:         660,
+			DisableResize:     true,
+			DisableMaximize:   true,
 			Hidden:            true,
-			BackgroundColor:   "light-dark(#f5f6f8, #14161a)",
 			TitleBarStyle:     mygo.TitleBarHidden,
-			TitleBarHeight:    38,
+			TitleBarHeight:    44,
 			HideWindowButtons: true,
-		})
+		}
+		switch cfg.Window.Material {
+		case config.MaterialAcrylic:
+			opts.Transparent = true
+			opts.Vibrancy = mygo.VibrancyAcrylic
+		case config.MaterialSolid:
+			opts.Transparent = false
+			opts.BackgroundColor = solidWindowBg
+		default:
+			opts.Transparent = true
+			opts.Vibrancy = mygo.VibrancyMica
+		}
+		win = mygo.NewWindow(opts)
 
-		dark := a.isDarkTheme(a.store.Get().Theme)
 		if hwnd := win.NativeHandle(); hwnd != 0 {
-			_ = win32.SetWindowDarkFrame(hwnd, dark)
+			_ = win32.SetWindowDarkFrame(hwnd, true)
 		}
 
 		a.mu.Lock()

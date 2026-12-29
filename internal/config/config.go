@@ -27,13 +27,18 @@ const (
 	AfterLaunchQuit = "quit"
 	AfterLaunchTray = "tray"
 	AfterLaunchNone = "none"
+
+	MaterialMica    = "mica"
+	MaterialAcrylic = "acrylic"
+	MaterialSolid   = "solid"
 )
 
-// WindowConfig holds window close and post-launch lifecycle settings.
+// WindowConfig holds window close, material, and post-launch lifecycle settings.
 type WindowConfig struct {
 	CloseAction         string `json:"closeAction"`
 	AfterLaunch         string `json:"afterLaunch"`
 	ReopenAfterGameExit bool   `json:"reopenAfterGameExit"`
+	Material            string `json:"material"`
 }
 
 // DownloadConfig holds download concurrency and throttling settings.
@@ -69,11 +74,12 @@ func Default() Config {
 	return Config{
 		SchemaVersion: CurrentSchemaVersion,
 		LastGame:      GameGenshin,
-		Theme:         ThemeSystem,
+		Theme:         ThemeDark,
 		Window: WindowConfig{
 			CloseAction:         CloseActionQuit,
 			AfterLaunch:         AfterLaunchTray,
 			ReopenAfterGameExit: true,
+			Material:            MaterialMica,
 		},
 		Download: DownloadConfig{
 			MaxConcurrency: 4,
@@ -126,7 +132,7 @@ func (c *Config) Normalize() {
 	switch c.Theme {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
-		c.Theme = ThemeSystem
+		c.Theme = ThemeDark
 	}
 	switch c.Window.CloseAction {
 	case CloseActionQuit, CloseActionTray:
@@ -141,6 +147,11 @@ func (c *Config) Normalize() {
 	// Mutual exclusion: exiting the process after launch cannot reopen the window on game exit.
 	if c.Window.AfterLaunch == AfterLaunchQuit {
 		c.Window.ReopenAfterGameExit = false
+	}
+	switch c.Window.Material {
+	case MaterialMica, MaterialAcrylic, MaterialSolid:
+	default:
+		c.Window.Material = MaterialMica
 	}
 	if c.Download.MaxConcurrency <= 0 {
 		c.Download.MaxConcurrency = 4

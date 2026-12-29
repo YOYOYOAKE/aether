@@ -1,0 +1,164 @@
+/* ==========================================================================
+   Aether — Dark Optical Fluent Design System Tokens
+   Strictly prefixed with --ae-* so legacy style.css never collides.
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* Typography */
+  --ae-font-sans: 'Noto Sans SC', 'Source Han Sans SC', 'Source Han Sans CN',
+    'Segoe UI Variable Display', 'Segoe UI Variable', 'Microsoft YaHei UI', system-ui,
+    -apple-system, sans-serif;
+  --ae-font-mono: 'Cascadia Mono', 'Consolas', ui-monospace, SFMono-Regular, monospace;
+
+  /* 6-Step Type Scale */
+  --ae-text-2xl: 26px;
+  --ae-text-xl: 19px;
+  --ae-text-md: 14px;
+  --ae-text-base: 13.5px;
+  --ae-text-sm: 12px;
+  --ae-text-xs: 11px;
+
+  /* Text Hierarchy */
+  --ae-text-primary: rgba(246, 248, 255, 0.96);
+  --ae-text-secondary: rgba(216, 224, 238, 0.74);
+  --ae-text-tertiary: rgba(188, 200, 220, 0.48);
+  --ae-text-disabled: rgba(188, 200, 220, 0.30);
+
+  /* Dark Matte Translucent Surfaces */
+  --ae-bg-base: #0c1018;
+  --ae-acrylic: rgba(18, 23, 34, 0.62);
+  --ae-acrylic-hover: rgba(24, 30, 44, 0.72);
+  --ae-acrylic-strong: rgba(19, 23, 32, 0.88);
+  --ae-acrylic-subtle: rgba(255, 255, 255, 0.055);
+  --ae-acrylic-subtle-hover: rgba(255, 255, 255, 0.09);
+  --ae-acrylic-subtle-active: rgba(255, 255, 255, 0.13);
+  --ae-control-fill: rgba(255, 255, 255, 0.075);
+  --ae-control-fill-hover: rgba(255, 255, 255, 0.125);
+  --ae-control-fill-active: rgba(255, 255, 255, 0.05);
+  --ae-control-well: rgba(255, 255, 255, 0.065);
+  --ae-recessed: rgba(10, 14, 22, 0.46);
+  --ae-scrim: rgba(7, 10, 16, 0.56);
+
+  /* Unified Settings & Drawer Surfaces */
+  --ae-surface-group: rgba(255, 255, 255, 0.044);
+  --ae-surface-group-border: rgba(255, 255, 255, 0.065);
+  --ae-surface-group-divider: rgba(255, 255, 255, 0.06);
+  --ae-drawer-bg: rgba(16, 19, 27, 0.80);
+  --ae-drawer-border: rgba(255, 255, 255, 0.085);
+  --ae-drawer-scrim: rgba(7, 9, 14, 0.44);
+  --ae-input-well: rgba(8, 10, 16, 0.42);
+  --ae-input-well-hover: rgba(8, 10, 16, 0.54);
+  --ae-input-well-focus: rgba(8, 10, 16, 0.68);
+
+  /* Backdrop Filters */
+  --ae-blur-acrylic: blur(28px) saturate(140%);
+  --ae-blur-strong: blur(36px) saturate(150%);
+  --ae-blur-atmosphere: blur(42px) brightness(0.42) saturate(1.15);
+
+  /* Whisper Matte Borders & Soft Diffuse Ambient Shadows */
+  --ae-border-subtle: rgba(255, 255, 255, 0.045);
+  --ae-border-default: rgba(255, 255, 255, 0.06);
+  --ae-border-strong: rgba(255, 255, 255, 0.10);
+  --ae-border-control-bottom: rgba(255, 255, 255, 0.26);
+  --ae-specular-top: none;
+
+  /* Diffuse Elevation Shadows */
+  --ae-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.20);
+  --ae-shadow-md: 0 10px 30px rgba(0, 0, 0, 0.30);
+  --ae-shadow-lg: 0 20px 52px rgba(0, 0, 0, 0.46);
+  --ae-shadow-panel: var(--ae-shadow-md);
+  --ae-shadow-elevated: var(--ae-shadow-lg);
+  --ae-shadow-capsule: 0 10px 28px rgba(0, 0, 0, 0.38);
+
+  /* Adaptive Accent Default Fallback (dynamically updated by extractAccent.ts) */
+  --ae-accent: #9bb7e8;
+  --ae-accent-hover: #adc5ee;
+  --ae-accent-pressed: #88a6dc;
+  --ae-accent-ink: #0f1522;
+  --ae-accent-soft: rgba(155, 183, 232, 0.16);
+  --ae-accent-border: rgba(155, 183, 232, 0.36);
+
+  /* Muted Gacha & Semantic Tones */
+  --ae-pity-early: #2e9a67;
+  --ae-pity-mid: #4e8098;
+  --ae-pity-late: #8d4347;
+
+  /* 4-Tier Rarity Tokens (Endfield 6★/5★/4★ & Genshin 5★/4★/3★) */
+  --ae-rank-6: #e87b45;
+  --ae-rank-6-soft: rgba(232, 123, 69, 0.16);
+  --ae-rank-5: #e5b75a;
+  --ae-rank-5-soft: rgba(229, 183, 90, 0.16);
+  --ae-rank-4: #b78ce2;
+  --ae-rank-4-soft: rgba(183, 140, 226, 0.16);
+  --ae-rank-3: #7aa7d9;
+  --ae-rank-3-soft: rgba(122, 167, 217, 0.16);
+
+  /* Semantic Rarity Aliases */
+  --ae-rank-gold: var(--ae-rank-5);
+  --ae-rank-gold-soft: var(--ae-rank-5-soft);
+  --ae-rank-purple: var(--ae-rank-4);
+  --ae-rank-purple-soft: var(--ae-rank-4-soft);
+  --ae-rank-blue: var(--ae-rank-3);
+  --ae-rank-blue-soft: var(--ae-rank-3-soft);
+
+  --ae-ok: #46b881;
+  --ae-ok-soft: rgba(70, 184, 129, 0.16);
+  --ae-warn: #e0b354;
+  --ae-warn-soft: rgba(224, 179, 84, 0.16);
+  --ae-danger: #d96a6a;
+  --ae-danger-hover: #e27c7c;
+  --ae-danger-pressed: #c65858;
+  --ae-danger-soft: rgba(217, 106, 106, 0.16);
+  --ae-danger-border: rgba(217, 106, 106, 0.34);
+
+  /* Restrained Newton's Rings Thin-Film Interference Gradient */
+  --ae-optical-shimmer: linear-gradient(
+    120deg,
+    rgba(118, 215, 234, 0.75) 0%,
+    rgba(148, 163, 235, 0.70) 35%,
+    rgba(218, 144, 218, 0.55) 68%,
+    rgba(236, 198, 108, 0.72) 100%
+  );
+
+  /* 4-Step Radii */
+  --ae-r-sm: 6px;
+  --ae-r-md: 10px;
+  --ae-r-lg: 14px;
+  --ae-r-pill: 999px;
+
+  /* Motion */
+  --ae-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ae-ease-fluent: cubic-bezier(0.16, 1, 0.3, 1);
+  --ae-dur-fast: 140ms;
+  --ae-dur-base: 220ms;
+  --ae-dur-slow: 320ms;
+}
+
+@keyframes ae-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ae-pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+}
+
+@keyframes ae-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
