@@ -97,8 +97,8 @@ const primaryActionLabel = computed(() => {
     if (busyAction.value === 'launch') return '启动中…'
     return '启动游戏'
   }
-  if (busyAction.value === 'detect') return '探测中…'
-  return '自动探测游戏'
+  if (busyAction.value === 'detect') return '定位中…'
+  return '定位游戏'
 })
 
 async function refreshStatus(targetId = gameId.value) {
@@ -118,18 +118,34 @@ watch(
   { immediate: true },
 )
 
-async function onAutoDetect() {
+async function onLocateGame() {
   const id = gameId.value
   const name = props.gameMeta.name
   setBusy(id, 'detect')
   setFeedback(null)
   try {
     const res = await api.launcher.detectGame(id)
-    if (!res.found) {
-      setFeedback({
-        type: 'warn',
-        text: `未自动检测到${name}国服官服目录，请前往设置手动选择。`,
-      })
+    if (res.found) {
+      const current = props.config.games[id] ?? createDefaultGameConfig(id)
+      const nextCfg: Config = {
+        ...props.config,
+        games: {
+          ...props.config.games,
+          [id]: {
+            ...current,
+            gameDir: res.gameDir || current.gameDir,
+            launcherPath: res.launcherPath || current.launcherPath,
+          },
+        },
+      }
+      emit('update-config', nextCfg)
+      await refreshStatus(id)
+      setFeedback({ type: 'ok', text: `已自动探测到${name}目录。` })
+      return
+    }
+
+    const picked = await api.config.pickDirectory(`选择${name}游戏目录`)
+    if (!picked) {
       return
     }
     const current = props.config.games[id] ?? createDefaultGameConfig(id)
@@ -139,14 +155,13 @@ async function onAutoDetect() {
         ...props.config.games,
         [id]: {
           ...current,
-          gameDir: res.gameDir || current.gameDir,
-          launcherPath: res.launcherPath || current.launcherPath,
+          gameDir: picked,
         },
       },
     }
     emit('update-config', nextCfg)
     await refreshStatus(id)
-    setFeedback({ type: 'ok', text: `已自动探测到${name}目录。` })
+    setFeedback({ type: 'ok', text: `已定位${name}目录。` })
   } catch (err) {
     setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
   } finally {
@@ -190,7 +205,7 @@ async function onLaunchGame() {
 
 async function onPrimaryAction() {
   if (!status.value?.installed) {
-    await onAutoDetect()
+    await onLocateGame()
     return
   }
   await onLaunchGame()
@@ -698,13 +713,14 @@ onUnmounted(() => {
 
 .dock-primary-btn {
   height: 46px;
-  min-width: 156px;
-  padding: 0 26px;
+  width: 156px;
+  padding: 0 20px;
   box-shadow: var(--ae-shadow-capsule);
 }
 
 .dock-primary-btn--running {
-  padding: 0 22px;
+  width: 156px;
+  padding: 0 18px;
   background-color: rgba(16, 21, 32, 0.78);
   border-color: rgba(255, 255, 255, 0.10);
   color: var(--ae-text-primary);
@@ -712,7 +728,7 @@ onUnmounted(() => {
 }
 
 .dock-primary-btn--running:disabled {
-  opacity: 1;
+  color: var(--ae-text-primary);
   cursor: default;
 }
 

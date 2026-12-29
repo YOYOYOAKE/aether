@@ -37,6 +37,7 @@
   --ae-control-fill: rgba(255, 255, 255, 0.075);
   --ae-control-fill-hover: rgba(255, 255, 255, 0.125);
   --ae-control-fill-active: rgba(255, 255, 255, 0.05);
+  --ae-control-fill-disabled: rgba(255, 255, 255, 0.035);
   --ae-control-well: rgba(255, 255, 255, 0.065);
   --ae-recessed: rgba(10, 14, 22, 0.46);
   --ae-scrim: rgba(7, 10, 16, 0.56);
@@ -79,6 +80,9 @@
   --ae-accent-ink: #0f1522;
   --ae-accent-soft: rgba(155, 183, 232, 0.16);
   --ae-accent-border: rgba(155, 183, 232, 0.36);
+  --ae-accent-disabled-bg: rgba(28, 34, 48, 0.86);
+  --ae-accent-disabled-border: rgba(255, 255, 255, 0.08);
+  --ae-accent-disabled-ink: rgba(216, 224, 238, 0.44);
 
   /* Muted Gacha & Semantic Tones */
   --ae-pity-early: #2e9a67;
@@ -112,6 +116,9 @@
   --ae-danger-pressed: #c65858;
   --ae-danger-soft: rgba(217, 106, 106, 0.16);
   --ae-danger-border: rgba(217, 106, 106, 0.34);
+  --ae-danger-disabled-bg: rgba(217, 106, 106, 0.08);
+  --ae-danger-disabled-border: rgba(217, 106, 106, 0.10);
+  --ae-danger-disabled-ink: rgba(243, 166, 166, 0.42);
 
   /* Restrained Newton's Rings Thin-Film Interference Gradient */
   --ae-optical-shimmer: linear-gradient(

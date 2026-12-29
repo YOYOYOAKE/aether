@@ -105,8 +105,11 @@ function onClick(event: MouseEvent) {
 
 .ae-btn:disabled {
   cursor: not-allowed;
-  opacity: 0.42;
   transform: none;
+}
+
+.ae-btn.is-loading:disabled {
+  cursor: progress;
 }
 
 /* Sizes */
@@ -160,6 +163,14 @@ function onClick(event: MouseEvent) {
 .ae-btn--accent:active:not(:disabled) {
   background-color: var(--ae-accent-pressed);
 }
+.ae-btn--accent:disabled:not(.is-loading) {
+  background-color: var(--ae-accent-disabled-bg);
+  backdrop-filter: var(--ae-blur-acrylic);
+  -webkit-backdrop-filter: var(--ae-blur-acrylic);
+  border-color: var(--ae-accent-disabled-border);
+  color: var(--ae-accent-disabled-ink);
+  box-shadow: none;
+}
 
 .ae-btn--glass {
   background-color: var(--ae-control-fill);
@@ -176,6 +187,10 @@ function onClick(event: MouseEvent) {
 .ae-btn--glass:active:not(:disabled) {
   background-color: var(--ae-control-fill-active);
 }
+.ae-btn--glass:disabled:not(.is-loading) {
+  border-color: var(--ae-border-subtle);
+  color: var(--ae-text-disabled);
+}
 
 .ae-btn--subtle {
   background-color: var(--ae-control-fill);
@@ -189,6 +204,10 @@ function onClick(event: MouseEvent) {
 .ae-btn--subtle:active:not(:disabled) {
   background-color: var(--ae-control-fill-active);
 }
+.ae-btn--subtle:disabled:not(.is-loading) {
+  background-color: var(--ae-control-fill-disabled);
+  color: var(--ae-text-disabled);
+}
 
 .ae-btn--ghost {
   background-color: transparent;
@@ -201,6 +220,10 @@ function onClick(event: MouseEvent) {
 }
 .ae-btn--ghost:active:not(:disabled) {
   background-color: var(--ae-control-fill-active);
+}
+.ae-btn--ghost:disabled:not(.is-loading) {
+  background-color: transparent;
+  color: var(--ae-text-disabled);
 }
 
 .ae-btn--danger {
@@ -216,6 +239,11 @@ function onClick(event: MouseEvent) {
 }
 .ae-btn--danger:active:not(:disabled) {
   background-color: rgba(217, 106, 106, 0.30);
+}
+.ae-btn--danger:disabled:not(.is-loading) {
+  background-color: var(--ae-danger-disabled-bg);
+  border-color: var(--ae-danger-disabled-border);
+  color: var(--ae-danger-disabled-ink);
 }
 
 /* Optional restrained Newton's Rings 1px perimeter interference rim */

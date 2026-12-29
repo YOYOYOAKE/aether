@@ -137,6 +137,15 @@ export interface TaskProgress {
   error?: string;
 }
 
+export interface UninstallInfo {
+  game: string;
+  gameDir: string;
+  sizeBytes: number;
+  running: boolean;
+  hasOfficialUninstaller: boolean;
+  uninstallerPath?: string;
+}
+
 export interface VersionInfo {
   game: string;
   localVersion: string;
@@ -186,12 +195,26 @@ export const LauncherService = {
    * It does not overwrite an existing user-configured path.
    */
   detectGame: bind<[string], DetectResult>("LauncherService.DetectGame", (gameID: string) => [gameID]),
+  /**
+   * GetGameDirSize calculates the total size of regular files inside the configured game directory.
+   * Returns 0, nil if the directory is not configured or does not exist.
+   */
+  getGameDirSize: bind<[string], number>("LauncherService.GetGameDirSize", (gameID: string) => [gameID]),
   /** GetStatus returns the installation and running status for gameID. */
   getStatus: bind<[string], GameStatus>("LauncherService.GetStatus", (gameID: string) => [gameID]),
+  /** InspectUninstall returns installation metadata and uninstaller availability for gameID. */
+  inspectUninstall: bind<[string], UninstallInfo>("LauncherService.InspectUninstall", (gameID: string) => [gameID]),
   /** LaunchGame launches the configured game executable and applies post-launch window lifecycle rules. */
   launchGame: bind<[LaunchOptions], string>("LauncherService.LaunchGame", (opts: LaunchOptions) => [opts]),
+  /** OpenGameDir opens the configured game installation directory in Windows Explorer. */
+  openGameDir: bind<[string], void>("LauncherService.OpenGameDir", (gameID: string) => [gameID]),
   /** OpenOfficialLauncher opens the official launcher executable for gameID. */
   openOfficialLauncher: bind<[string], void>("LauncherService.OpenOfficialLauncher", (gameID: string) => [gameID]),
+  /**
+   * UninstallGame launches the official uninstaller if present, or removes the verified game
+   * directory when confirmDeleteDir is true.
+   */
+  uninstallGame: bind<[string, boolean], string>("LauncherService.UninstallGame", (gameID: string, confirmDeleteDir: boolean) => [gameID, confirmDeleteDir]),
 } as const;
 
 /** GachaService exposes gacha history summary, sync, import, and export APIs. */
@@ -248,6 +271,11 @@ export const UpdaterService = {
   updateGame: bind<[string, Channel<TaskProgress>], void>("UpdaterService.UpdateGame", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
   /** VerifyAndRepair verifies game files and repairs missing or corrupted files for gameID. */
   verifyAndRepair: bind<[string, Channel<TaskProgress>], void>("UpdaterService.VerifyAndRepair", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
+  /**
+   * VerifyIntegrity performs a strictly read-only integrity check of game files for gameID
+   * without downloading or modifying any files.
+   */
+  verifyIntegrity: bind<[string, Channel<TaskProgress>], void>("UpdaterService.VerifyIntegrity", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
 } as const;
 
 /** BackgroundService fetches, caches, and exposes per-game background images. */

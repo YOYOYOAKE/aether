@@ -184,6 +184,15 @@ export interface BackgroundInfo {
   source: string
 }
 
+export interface UninstallInfo {
+  game: string
+  gameDir: string
+  sizeBytes: number
+  running: boolean
+  hasOfficialUninstaller: boolean
+  uninstallerPath?: string
+}
+
 export interface WindowService {
   reveal(): Promise<void>
 }
@@ -203,6 +212,10 @@ export interface LauncherService {
   detectGame(game: GameId): Promise<DetectResult>
   launchGame(opts: LaunchOptions): Promise<string>
   openOfficialLauncher(game: GameId): Promise<void>
+  openGameDir(gameId: string): Promise<void>
+  getGameDirSize(gameId: string): Promise<number>
+  inspectUninstall(gameId: string): Promise<UninstallInfo>
+  uninstallGame(gameId: string, confirmDeleteDir: boolean): Promise<string>
 }
 
 export interface GachaService {
@@ -221,6 +234,7 @@ export interface UpdaterService {
   checkUpdate(game: GameId): Promise<VersionInfo>
   updateGame(game: GameId, onProgress?: (p: TaskProgress) => void): Promise<void>
   verifyAndRepair(game: GameId, onProgress?: (p: TaskProgress) => void): Promise<void>
+  verifyIntegrity(gameId: string, onProgress?: (p: TaskProgress) => void): Promise<void>
   cancelTask(game: GameId): Promise<void>
 }
 
@@ -652,6 +666,18 @@ function createMyGoAPI(): AetherAPI {
       async openOfficialLauncher(game) {
         await GoLauncherService.openOfficialLauncher(game)
       },
+      async openGameDir(gameId) {
+        await GoLauncherService.openGameDir(gameId)
+      },
+      async getGameDirSize(gameId) {
+        return await GoLauncherService.getGameDirSize(gameId)
+      },
+      async inspectUninstall(gameId) {
+        return await GoLauncherService.inspectUninstall(gameId)
+      },
+      async uninstallGame(gameId, confirmDeleteDir) {
+        return await GoLauncherService.uninstallGame(gameId, confirmDeleteDir)
+      },
     },
     gacha: {
       async getSummary(game) {
@@ -704,6 +730,10 @@ function createMyGoAPI(): AetherAPI {
       async verifyAndRepair(game, onProgress) {
         const ch = new Channel<GoTaskProgress>(onProgress)
         await GoUpdaterService.verifyAndRepair(game, ch)
+      },
+      async verifyIntegrity(gameId, onProgress) {
+        const ch = new Channel<GoTaskProgress>(onProgress)
+        await GoUpdaterService.verifyIntegrity(gameId, ch)
       },
       async cancelTask(game) {
         await GoUpdaterService.cancelTask(game)
@@ -887,6 +917,38 @@ function createPreviewAPI(): AetherAPI {
       async openOfficialLauncher(_game) {
         throw new Error('当前为浏览器预览模式，无法唤起本地启动器。')
       },
+      async openGameDir(_gameId) {
+        // Preview no-op
+      },
+      async getGameDirSize(gameId) {
+        const cfg = getGameCfg(gameId)
+        if (!cfg.gameDir) return 0
+        return gameId === 'genshin' ? 82400000000 : 48600000000
+      },
+      async inspectUninstall(gameId) {
+        const cfg = getGameCfg(gameId)
+        return {
+          game: gameId,
+          gameDir: cfg.gameDir,
+          sizeBytes: cfg.gameDir ? (gameId === 'genshin' ? 82400000000 : 48600000000) : 0,
+          running: false,
+          hasOfficialUninstaller: false,
+        }
+      },
+      async uninstallGame(gameId, confirmDeleteDir) {
+        if (!confirmDeleteDir) {
+          throw new Error('未找到官方卸载程序，请二次确认是否直接删除游戏目录')
+        }
+        const cfg = getGameCfg(gameId)
+        state = {
+          ...state,
+          games: {
+            ...state.games,
+            [gameId]: { ...cfg, gameDir: '' },
+          },
+        }
+        return '预览模式：已模拟清除游戏目录配置。'
+      },
     },
     gacha: {
       async getSummary(game) {
@@ -997,6 +1059,9 @@ function createPreviewAPI(): AetherAPI {
       },
       async verifyAndRepair(game, onProgress) {
         await simulateTask(game, 'verifying', onProgress)
+      },
+      async verifyIntegrity(gameId, onProgress) {
+        await simulateTask(gameId, 'verifying', onProgress)
       },
       async cancelTask(game) {
         cancelled.add(game)

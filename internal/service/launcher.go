@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -342,4 +344,237 @@ func (s *LauncherService) OpenOfficialLauncher(gameID string) error {
 	}
 	cfg := s.store.Get()
 	return g.OpenOfficialLauncher(cfg.Game(gameID))
+}
+
+// OpenGameDir opens the configured game installation directory in Windows Explorer.
+func (s *LauncherService) OpenGameDir(gameID string) error {
+	if _, err := s.lookupGame(gameID); err != nil {
+		return err
+	}
+	gameDir := s.configuredGameDir(gameID)
+	if gameDir == "" {
+		return errors.New("未配置游戏安装目录")
+	}
+	info, err := os.Stat(gameDir)
+	if err != nil {
+		return fmt.Errorf("无法访问游戏安装目录: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("游戏安装路径不是有效目录: %s", gameDir)
+	}
+	return win32.OpenInExplorer(gameDir)
+}
+
+// GetGameDirSize calculates the total size of regular files inside the configured game directory.
+// Returns 0, nil if the directory is not configured or does not exist.
+func (s *LauncherService) GetGameDirSize(ctx context.Context, gameID string) (int64, error) {
+	if _, err := s.lookupGame(gameID); err != nil {
+		return 0, err
+	}
+	gameDir := s.configuredGameDir(gameID)
+	return calcDirSize(ctx, gameDir)
+}
+
+// InspectUninstall returns installation metadata and uninstaller availability for gameID.
+func (s *LauncherService) InspectUninstall(ctx context.Context, gameID string) (model.UninstallInfo, error) {
+	status, err := s.GetStatus(gameID)
+	if err != nil {
+		return model.UninstallInfo{Game: gameID}, err
+	}
+	gameDir := strings.TrimSpace(status.GameDir)
+	info := model.UninstallInfo{
+		Game:    gameID,
+		GameDir: gameDir,
+		Running: status.Running,
+	}
+	if gameDir == "" {
+		return info, nil
+	}
+	if uninstallerPath := findOfficialUninstaller(gameDir); uninstallerPath != "" {
+		info.HasOfficialUninstaller = true
+		info.UninstallerPath = uninstallerPath
+	}
+	size, err := calcDirSize(ctx, gameDir)
+	if err != nil {
+		return info, err
+	}
+	info.SizeBytes = size
+	return info, nil
+}
+
+// UninstallGame launches the official uninstaller if present, or removes the verified game
+// directory when confirmDeleteDir is true.
+func (s *LauncherService) UninstallGame(ctx context.Context, gameID string, confirmDeleteDir bool) (string, error) {
+	_ = ctx
+	g, err := s.lookupGame(gameID)
+	if err != nil {
+		return "", err
+	}
+	cfg := s.store.Get()
+	gameCfg := cfg.Game(gameID)
+	status := g.Status(gameCfg)
+
+	gameDir := strings.TrimSpace(gameCfg.GameDir)
+	if gameDir == "" {
+		return "", errors.New("未配置游戏安装目录")
+	}
+	cleanDir, err := filepath.Abs(filepath.Clean(gameDir))
+	if err != nil {
+		return "", fmt.Errorf("无效的游戏安装目录: %w", err)
+	}
+	dirInfo, err := os.Stat(cleanDir)
+	if err != nil || !dirInfo.IsDir() {
+		return "", errors.New("游戏安装目录不存在或无法访问")
+	}
+
+	if status.Running {
+		return "", errors.New("游戏正在运行，请先关闭游戏再执行卸载")
+	}
+
+	if !isSafeGameDirForUninstall(cleanDir) {
+		return "", fmt.Errorf("出于安全考虑，拒绝卸载系统或根目录路径: %s", cleanDir)
+	}
+
+	exeName := strings.TrimSpace(g.Meta().ExeName)
+	if exeName == "" || !model.IsRegularFile(filepath.Join(cleanDir, exeName)) {
+		return "", fmt.Errorf("未在游戏目录中找到主程序 %q，出于安全考虑已拒绝操作", exeName)
+	}
+
+	if uninstallerPath := findOfficialUninstaller(cleanDir); uninstallerPath != "" {
+		launchFn := s.launchElevated
+		if launchFn == nil {
+			launchFn = win32.LaunchProcess
+		}
+		if _, err := launchFn(uninstallerPath, nil, cleanDir, false); err != nil {
+			return "", fmt.Errorf("启动官方卸载程序失败: %w", err)
+		}
+		return "已启动官方卸载程序，请在卸载完成后刷新状态或清除路径。", nil
+	}
+
+	if !confirmDeleteDir {
+		return "", errors.New("未找到官方卸载程序，请二次确认是否直接删除游戏目录")
+	}
+
+	if err := os.RemoveAll(cleanDir); err != nil {
+		return "", fmt.Errorf("删除游戏安装目录失败: %w", err)
+	}
+	if s.store != nil {
+		if _, err := s.store.Update(func(c *config.Config) {
+			if c.Games == nil {
+				return
+			}
+			gc := c.Games[gameID]
+			gc.GameDir = ""
+			c.Games[gameID] = gc
+		}); err != nil {
+			return "", fmt.Errorf("目录已删除，但清除配置失败: %w", err)
+		}
+	}
+	return "已删除游戏安装目录并清除启动器路径配置。", nil
+}
+
+func (s *LauncherService) configuredGameDir(gameID string) string {
+	if s.store == nil {
+		return ""
+	}
+	cfg := s.store.Get()
+	return strings.TrimSpace(cfg.Game(gameID).GameDir)
+}
+
+func calcDirSize(ctx context.Context, dir string) (int64, error) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return 0, nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return 0, nil
+	}
+
+	var total int64
+	err = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, walkErr error) error {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		fi, statErr := d.Info()
+		if statErr != nil {
+			return nil
+		}
+		if fi.Mode().IsRegular() {
+			total += fi.Size()
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+var officialUninstallerNames = []string{
+	"uninstall.exe",
+	"uninst.exe",
+	"unins000.exe",
+}
+
+func findOfficialUninstaller(gameDir string) string {
+	entries, err := os.ReadDir(gameDir)
+	if err != nil {
+		return ""
+	}
+	byLower := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		byLower[strings.ToLower(entry.Name())] = entry.Name()
+	}
+	for _, candidate := range officialUninstallerNames {
+		if actual, ok := byLower[candidate]; ok {
+			return filepath.Join(gameDir, actual)
+		}
+	}
+	return ""
+}
+
+func isSafeGameDirForUninstall(dir string) bool {
+	clean := filepath.Clean(dir)
+	if clean == "" || clean == "." {
+		return false
+	}
+	// Reject drive roots (e.g. C:\, D:\, /).
+	if filepath.Dir(clean) == clean {
+		return false
+	}
+
+	forbidden := []string{
+		`C:\Windows`,
+		`C:\Program Files`,
+		`C:\Program Files (x86)`,
+	}
+	for _, env := range []string{"SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)"} {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			forbidden = append(forbidden, v)
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		forbidden = append(forbidden, home)
+	}
+
+	for _, f := range forbidden {
+		fClean := filepath.Clean(f)
+		if strings.EqualFold(clean, fClean) {
+			return false
+		}
+	}
+	return true
 }

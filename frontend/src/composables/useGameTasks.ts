@@ -17,9 +17,13 @@ export const statusByGame = ref<Record<string, GameStatus | null>>({})
 export const versionByGame = ref<Record<string, VersionInfo | null>>({})
 export const taskByGame = ref<Record<string, TaskProgress | null>>({})
 export const busyByGame = ref<Record<string, string>>({})
+export const dirSizeByGame = ref<Record<string, number | null>>({})
+export const dirSizeLoadingByGame = ref<Record<string, boolean>>({})
 
 export const hasActiveTask = computed(() =>
-  Object.values(busyByGame.value).some((a) => a === 'update' || a === 'verify'),
+  Object.values(busyByGame.value).some(
+    (a) => a === 'update' || a === 'verify' || a === 'integrity',
+  ),
 )
 
 export const STAGE_LABELS: Record<string, string> = {
@@ -42,7 +46,7 @@ export function stageLabel(stage: string): string {
 
 export function isTaskRunningFor(gameId: string): boolean {
   const action = busyByGame.value[gameId]
-  return action === 'update' || action === 'verify'
+  return action === 'update' || action === 'verify' || action === 'integrity'
 }
 
 export function taskProgressPercent(p: TaskProgress | null): number {
@@ -84,6 +88,20 @@ export async function refreshStatus(id: string): Promise<GameStatus | null> {
   const res = await api.launcher.getStatus(id)
   statusByGame.value = { ...statusByGame.value, [id]: res }
   return res
+}
+
+export async function refreshDirSize(id: string): Promise<number> {
+  dirSizeLoadingByGame.value = { ...dirSizeLoadingByGame.value, [id]: true }
+  try {
+    const size = await api.launcher.getGameDirSize(id)
+    dirSizeByGame.value = { ...dirSizeByGame.value, [id]: size }
+    return size
+  } catch {
+    dirSizeByGame.value = { ...dirSizeByGame.value, [id]: null }
+    return 0
+  } finally {
+    dirSizeLoadingByGame.value = { ...dirSizeLoadingByGame.value, [id]: false }
+  }
 }
 
 export async function checkUpdate(id: string): Promise<VersionInfo> {
@@ -200,13 +218,60 @@ export async function startVerify(id: string): Promise<TaskActionResult> {
   }
 }
 
+export async function startVerifyIntegrity(id: string): Promise<TaskActionResult> {
+  setBusy(id, 'integrity')
+  setTask(id, {
+    game: id,
+    stage: 'verifying',
+    currentFile: '',
+    completedFiles: 0,
+    totalFiles: 0,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    speedBytesPerSec: 0,
+    done: false,
+  })
+  let lastProgress: TaskProgress | null = null
+  try {
+    await api.updater.verifyIntegrity(id, (p) => {
+      lastProgress = p
+      setTask(id, p)
+    })
+    const lp = lastProgress as TaskProgress | null
+    if (lp?.error) {
+      return { ok: false, error: lp.error }
+    }
+    setTask(id, null)
+    return { ok: true }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    const current = (lastProgress as TaskProgress | null) ?? taskByGame.value[id]
+    const errorText = current?.error || msg
+    setTask(id, {
+      game: id,
+      stage: current?.stage === 'cancelled' ? 'cancelled' : 'failed',
+      currentFile: current?.currentFile ?? '',
+      completedFiles: current?.completedFiles ?? 0,
+      totalFiles: current?.totalFiles ?? 0,
+      downloadedBytes: current?.downloadedBytes ?? 0,
+      totalBytes: current?.totalBytes ?? 0,
+      speedBytesPerSec: 0,
+      done: true,
+      error: errorText,
+    })
+    return { ok: false, error: errorText }
+  } finally {
+    setBusy(id, '')
+  }
+}
+
 export async function cancelTask(id: string): Promise<void> {
   await api.updater.cancelTask(id)
 }
 
 export async function cancelAllTasks(): Promise<void> {
   const activeIds = Object.entries(busyByGame.value)
-    .filter(([, action]) => action === 'update' || action === 'verify')
+    .filter(([, action]) => action === 'update' || action === 'verify' || action === 'integrity')
     .map(([id]) => id)
   await Promise.all(activeIds.map((id) => api.updater.cancelTask(id)))
 }
@@ -223,6 +288,8 @@ export function useGameTasks() {
     versionByGame,
     taskByGame,
     busyByGame,
+    dirSizeByGame,
+    dirSizeLoadingByGame,
     hasActiveTask,
     STAGE_LABELS,
     stageLabel,
@@ -233,9 +300,11 @@ export function useGameTasks() {
     setBusy,
     setTask,
     refreshStatus,
+    refreshDirSize,
     checkUpdate,
     startUpdate,
     startVerify,
+    startVerifyIntegrity,
     cancelTask,
     cancelAllTasks,
     dismissTask,

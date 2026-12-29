@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   api,
   createDefaultGameConfig,
+  formatBytes,
   getFPSUnlockConfig,
   getRenderMode,
   type AfterLaunchAction,
@@ -12,6 +13,7 @@ import {
   type FPSUnlockConfig,
   type GameConfig,
   type GameMeta,
+  type UninstallInfo,
   type WindowMaterial,
 } from '../api'
 import { useGameTasks } from '../composables/useGameTasks'
@@ -22,7 +24,6 @@ import {
   UiInput,
   UiNavList,
   UiPanel,
-  UiProgress,
   UiSegmented,
   UiSelect,
   UiSettingGroup,
@@ -34,7 +35,7 @@ import {
 } from './ui'
 
 type LauncherTab = 'general' | 'download' | 'about'
-type GameTab = 'launch' | 'graphics' | 'maintenance'
+type GameTab = 'launch' | 'graphics' | 'management' | 'cover'
 
 const props = defineProps<{
   scope: 'launcher' | string
@@ -62,18 +63,23 @@ const saving = ref(false)
 const dirty = ref(false)
 const feedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
 const showFpsModal = ref(false)
+const showUninstallModal = ref(false)
+const uninstallInfo = ref<UninstallInfo | null>(null)
+const uninstallBusy = ref(false)
 
 const {
   statusByGame,
   versionByGame,
   taskByGame,
   busyByGame,
+  dirSizeByGame,
+  dirSizeLoadingByGame,
   refreshStatus: refreshSharedStatus,
+  refreshDirSize,
   checkUpdate: runCheckUpdate,
   startUpdate: runStartUpdate,
   startVerify: runStartVerify,
   cancelTask,
-  dismissTask,
   stageLabel,
   isTaskRunningFor,
   taskProgressPercent,
@@ -133,14 +139,35 @@ const activeGameBusy = computed(() =>
 const activeTaskRunning = computed(() =>
   Boolean(activeGameId.value && isTaskRunningFor(activeGameId.value)),
 )
-const showActiveTaskStrip = computed(() => {
-  const p = activeGameTask.value
-  if (!p) return false
-  return activeTaskRunning.value || !p.done || Boolean(p.error)
-})
 const activeTaskPercent = computed(() => taskProgressPercent(activeGameTask.value))
 const activeTaskIndeterminate = computed(() => taskIsIndeterminate(activeGameTask.value))
-const activeTaskMetaText = computed(() => taskProgressMeta(activeGameTask.value))
+const inPlaceTaskSummary = computed(() => {
+  const t = activeGameTask.value
+  if (!t) return ''
+  const parts = [stageLabel(t.stage)]
+  const meta = taskProgressMeta(t)
+  if (meta) {
+    parts.push(meta)
+  } else if (t.currentFile) {
+    parts.push(t.currentFile)
+  }
+  return parts.join(' · ')
+})
+const updateRowDescription = computed(() => {
+  if (activeGameBusy.value === 'check') {
+    return '正在检查官方最新版本…'
+  }
+  if (activeGameBusy.value === 'update' || activeGameBusy.value === 'verify') {
+    return inPlaceTaskSummary.value || '正在处理游戏文件…'
+  }
+  return '检查并安装官方更新，或校验并修复本地游戏资源'
+})
+const activeDirSize = computed(() =>
+  activeGameId.value ? (dirSizeByGame.value[activeGameId.value] ?? null) : null,
+)
+const activeDirSizeLoading = computed(() =>
+  activeGameId.value ? Boolean(dirSizeLoadingByGame.value[activeGameId.value]) : false,
+)
 const hasAvailableUpdate = computed(() => versionInfo.value?.status === 'update_available')
 const hasGraphicsTab = computed(() =>
   Boolean(activeGameCaps.value?.renderModes?.length || activeGameCaps.value?.fpsUnlock),
@@ -163,15 +190,16 @@ const LAUNCHER_NAV_ITEMS: UiNavItem[] = [
 ]
 
 const GAME_NAV_ITEMS = computed<UiNavItem[]>(() => {
-  const items: UiNavItem[] = [{ id: 'launch', label: '启动与路径' }]
+  const items: UiNavItem[] = [{ id: 'launch', label: '启动设置' }]
   if (hasGraphicsTab.value) {
     items.push({ id: 'graphics', label: '画面与帧率' })
   }
   items.push({
-    id: 'maintenance',
-    label: '维护与封面',
+    id: 'management',
+    label: '游戏管理',
     badge: hasAvailableUpdate.value ? '新版' : undefined,
   })
+  items.push({ id: 'cover', label: '主页封面' })
   return items
 })
 
@@ -311,6 +339,7 @@ watch(
   (nextScope) => {
     setFeedback(null)
     showFpsModal.value = false
+    showUninstallModal.value = false
     if (nextScope !== 'launcher') {
       if (gameTab.value === 'graphics' && !hasGraphicsTab.value) {
         gameTab.value = 'launch'
@@ -318,10 +347,22 @@ watch(
       syncGameInputs()
       if (activeGameId.value) {
         void refreshGameStatus(activeGameId.value, false)
+        if (gameTab.value === 'management') {
+          void refreshDirSize(activeGameId.value)
+        }
       }
     }
   },
   { immediate: true },
+)
+
+watch(
+  () => [gameTab.value, activeGameId.value, activeGameCfg.value.gameDir] as const,
+  ([tab, id]) => {
+    if (!isLauncherScope.value && tab === 'management' && id) {
+      void refreshDirSize(id)
+    }
+  },
 )
 
 onMounted(async () => {
@@ -392,6 +433,9 @@ async function persistNow() {
 async function persistAndNotifyStatus(gameId: string) {
   await persistNow()
   await refreshGameStatus(gameId, false)
+  if (gameTab.value === 'management') {
+    void refreshDirSize(gameId)
+  }
 }
 
 function scheduleAutoSave() {
@@ -563,36 +607,35 @@ async function browseLauncherPath(game: GameMeta) {
   }
 }
 
-async function autoDetect(game: GameMeta) {
-  busy.value = 'detect'
+async function onPathBarClick(game: GameMeta) {
+  if (activeTaskRunning.value) return
+  if (getGameCfg(game.id).gameDir) {
+    await browseGameDir(game)
+    return
+  }
   setFeedback(null)
   try {
     const res = await api.launcher.detectGame(game.id)
-    if (!res.found) {
-      setFeedback({
-        type: 'warn',
-        text: `未自动检测到${game.name}国服官服目录，请手动选择。`,
-      })
+    if (res.found && res.gameDir) {
+      const current = getGameCfg(game.id)
+      draft.value = {
+        ...draft.value,
+        games: {
+          ...draft.value.games,
+          [game.id]: {
+            ...current,
+            gameDir: res.gameDir || current.gameDir,
+            launcherPath: res.launcherPath || current.launcherPath,
+          },
+        },
+      }
+      await persistAndNotifyStatus(game.id)
       return
     }
-    const current = getGameCfg(game.id)
-    draft.value = {
-      ...draft.value,
-      games: {
-        ...draft.value.games,
-        [game.id]: {
-          ...current,
-          gameDir: res.gameDir || current.gameDir,
-          launcherPath: res.launcherPath || current.launcherPath,
-        },
-      },
-    }
-    await persistAndNotifyStatus(game.id)
-  } catch (err) {
-    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
-  } finally {
-    busy.value = ''
+  } catch {
+    // Fall through to manual directory picker
   }
+  await browseGameDir(game)
 }
 
 function onToggleFpsUnlock(nextEnabled: boolean) {
@@ -626,18 +669,22 @@ function applyCustomFps() {
   patchFpsUnlock({ targetFPS: val })
 }
 
-async function onCheckUpdate(gameId: string) {
+async function onSmartUpdateGame(id: string) {
   setFeedback(null)
   try {
-    const info = await runCheckUpdate(gameId)
-    if (info.status === 'update_available') {
+    const info = await runCheckUpdate(id)
+    if (info.status === 'up_to_date') {
       setFeedback({
-        type: 'warn',
-        text: `发现新版本 v${info.remoteVersion}（当前 v${info.localVersion || '未知'}）。`,
+        type: 'ok',
+        text: `当前已是最新版本 v${info.localVersion || info.remoteVersion}。`,
       })
-    } else if (info.status === 'up_to_date') {
-      setFeedback({ type: 'ok', text: `已是最新版本 v${info.localVersion || info.remoteVersion}。` })
-    } else if (info.error) {
+      return
+    }
+    if (info.status === 'update_available') {
+      await onStartGameUpdate(id)
+      return
+    }
+    if (info.error) {
       setFeedback({ type: 'err', text: info.error })
     } else if (info.fallbackHint) {
       setFeedback({ type: 'warn', text: info.fallbackHint })
@@ -664,6 +711,65 @@ async function onStartGameVerify(gameId: string) {
     setFeedback({ type: 'ok', text: '校验与修复完成。' })
   } else if (res.error) {
     setFeedback({ type: 'err', text: res.error })
+  }
+}
+
+async function onOpenGameDir(gameId: string) {
+  setFeedback(null)
+  try {
+    await api.launcher.openGameDir(gameId)
+    if (api.isPreview) {
+      setFeedback({ type: 'warn', text: '预览模式无法打开本地资源管理器。' })
+    }
+  } catch (err) {
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
+  }
+}
+
+async function onClearGameDir(gameId: string) {
+  setFeedback(null)
+  setGamePath(gameId, 'gameDir', '', false)
+  await persistAndNotifyStatus(gameId)
+  setFeedback({ type: 'ok', text: '已清除游戏目录路径配置（不会删除本地文件）。' })
+}
+
+async function onOpenUninstallModal(gameId: string) {
+  uninstallBusy.value = true
+  setFeedback(null)
+  try {
+    const info = await api.launcher.inspectUninstall(gameId)
+    uninstallInfo.value = info
+    showUninstallModal.value = true
+  } catch (err) {
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
+  } finally {
+    uninstallBusy.value = false
+  }
+}
+
+async function onConfirmUninstall() {
+  const info = uninstallInfo.value
+  const id = activeGameId.value
+  if (!info || !id || info.running) return
+  uninstallBusy.value = true
+  setFeedback(null)
+  try {
+    const confirmDelete = !info.hasOfficialUninstaller
+    const msg = await api.launcher.uninstallGame(id, confirmDelete)
+    showUninstallModal.value = false
+    uninstallInfo.value = null
+    if (confirmDelete) {
+      const saved = await api.config.getConfig()
+      draft.value = cloneConfig(saved)
+      emit('update-config', saved)
+      await refreshGameStatus(id, false)
+      void refreshDirSize(id)
+    }
+    setFeedback({ type: 'ok', text: msg || '已完成卸载操作。' })
+  } catch (err) {
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
+  } finally {
+    uninstallBusy.value = false
   }
 }
 
@@ -834,19 +940,23 @@ async function onOpenDataDir() {
                 <rect x="2" y="2.8" width="12" height="8.4" rx="1.5" stroke="currentColor" stroke-width="1.35" />
                 <path d="M5.6 13.4h4.8M8 11.2v2.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
               </svg>
-              <!-- Game: maintenance (refresh/sync circle) -->
-              <svg v-else-if="item.id === 'maintenance'" viewBox="0 0 16 16" fill="none">
+              <!-- Game: management (folder/box) -->
+              <svg v-else-if="item.id === 'management'" viewBox="0 0 16 16" fill="none">
                 <path
-                  d="M12.9 6.6A5.2 5.2 0 0 0 4.3 4.3L2.8 5.8M3.1 9.4a5.2 5.2 0 0 0 8.6 2.3l1.5-1.5"
+                  d="M2.2 4.6A1.4 1.4 0 0 1 3.6 3.2h2.7l1.2 1.4h4.9a1.4 1.4 0 0 1 1.4 1.4v5.6a1.4 1.4 0 0 1-1.4 1.4H3.6a1.4 1.4 0 0 1-1.4-1.4V4.6Z"
                   stroke="currentColor"
                   stroke-width="1.3"
-                  stroke-linecap="round"
                   stroke-linejoin="round"
                 />
+              </svg>
+              <!-- Game: cover (image) -->
+              <svg v-else-if="item.id === 'cover'" viewBox="0 0 16 16" fill="none">
+                <rect x="2" y="3" width="12" height="10" rx="1.6" stroke="currentColor" stroke-width="1.3" />
+                <circle cx="5.6" cy="6.4" r="1.1" fill="currentColor" />
                 <path
-                  d="M2.8 3.2v2.6h2.6M13.2 12.8v-2.6h-2.6"
+                  d="M3 11.4 6.1 8.4l2.1 2 1.9-1.8 2.8 2.8"
                   stroke="currentColor"
-                  stroke-width="1.3"
+                  stroke-width="1.25"
                   stroke-linecap="round"
                   stroke-linejoin="round"
                 />
@@ -1096,62 +1206,14 @@ async function onOpenDataDir() {
 
           <!-- ==================== PER-GAME SCOPE ==================== -->
           <template v-else-if="activeGameMeta">
-            <!-- GAME TAB 1: Launch & Paths -->
+            <!-- GAME TAB 1: Launch Settings -->
             <template v-if="gameTab === 'launch'">
               <header class="pane-head">
-                <h2 class="pane-title">启动与路径</h2>
-                <p class="pane-sub">游戏安装路径、官方启动器与启动参数</p>
+                <h2 class="pane-title">启动设置</h2>
+                <p class="pane-sub">官方启动器路径、启动行为与窗口参数</p>
               </header>
 
-              <UiSettingGroup title="安装路径">
-                <UiSettingRow
-                  stacked
-                  label="游戏安装目录"
-                  :description="activeGameMeta.exeName"
-                >
-                  <div class="path-input-row">
-                    <UiInput
-                      class="path-input-row__input"
-                      size="sm"
-                      mono
-                      placeholder="请选择游戏安装目录"
-                      :model-value="activeGameCfg.gameDir"
-                      :aria-label="`${activeGameMeta.name} 游戏安装目录`"
-                      @update:model-value="setGamePath(activeGameMeta.id, 'gameDir', $event)"
-                      @blur="persistAndNotifyStatus(activeGameMeta.id)"
-                    />
-                    <UiButton
-                      variant="subtle"
-                      size="sm"
-                      class="path-input-row__btn"
-                      :disabled="Boolean(busy)"
-                      @click="browseGameDir(activeGameMeta)"
-                    >
-                      浏览
-                    </UiButton>
-                    <UiButton
-                      variant="subtle"
-                      size="sm"
-                      class="path-input-row__btn"
-                      :loading="busy === 'detect'"
-                      :disabled="Boolean(busy) && busy !== 'detect'"
-                      @click="autoDetect(activeGameMeta)"
-                    >
-                      自动探测
-                    </UiButton>
-                    <UiButton
-                      variant="subtle"
-                      size="sm"
-                      class="path-input-row__btn"
-                      :loading="busy === 'refresh'"
-                      :disabled="Boolean(busy) && busy !== 'refresh'"
-                      @click="refreshGameStatus(activeGameMeta.id)"
-                    >
-                      刷新状态
-                    </UiButton>
-                  </div>
-                </UiSettingRow>
-
+              <UiSettingGroup title="官方启动器">
                 <UiSettingRow stacked label="官方启动器路径">
                   <div class="path-input-row">
                     <UiInput
@@ -1332,128 +1394,65 @@ async function onOpenDataDir() {
               </template>
             </template>
 
-            <!-- GAME TAB 3: Maintenance & Cover -->
-            <template v-else>
+            <!-- GAME TAB 3: Game Management -->
+            <template v-else-if="gameTab === 'management'">
               <header class="pane-head">
-                <h2 class="pane-title">维护与封面</h2>
-                <p class="pane-sub">版本检查、文件修复与主页封面背景</p>
+                <h2 class="pane-title">游戏管理</h2>
+                <p class="pane-sub">游戏安装目录、资源维护与卸载</p>
               </header>
 
-              <UiSettingGroup title="版本与维护">
-                <UiSettingRow
-                  label="客户端状态"
-                  :description="gameStatus?.installed ? '国服官服已就绪' : '尚未检测到本地客户端'"
-                >
-                  <div class="version-summary">
-                    <UiBadge
-                      v-if="gameStatus?.installed && gameStatus?.version"
-                      variant="glass"
-                      size="sm"
-                      mono
+              <UiSettingGroup title="游戏安装目录">
+                <UiSettingRow stacked>
+                  <div class="mgmt-dir-block">
+                    <div
+                      class="mgmt-path-bar"
+                      :class="{ 'is-locked': activeTaskRunning }"
                     >
-                      本地 v{{ gameStatus.version }}
-                    </UiBadge>
-                    <UiBadge
-                      v-else-if="!gameStatus?.installed"
-                      variant="glass"
-                      size="sm"
-                    >
-                      未安装
-                    </UiBadge>
-                    <UiBadge
-                      v-if="versionInfo?.remoteVersion"
-                      :variant="hasAvailableUpdate ? 'warn' : 'ok'"
-                      size="sm"
-                      mono
-                    >
-                      {{
-                        hasAvailableUpdate
-                          ? `可更新 v${versionInfo.remoteVersion}`
-                          : `最新 v${versionInfo.remoteVersion}`
-                      }}
-                    </UiBadge>
-                  </div>
-                </UiSettingRow>
-
-                <UiSettingRow stacked label="维护操作">
-                  <div class="maintenance-row">
-                    <UiButton
-                      v-if="activeGameCaps?.updater"
-                      variant="subtle"
-                      size="sm"
-                      :loading="activeGameBusy === 'check'"
-                      :disabled="Boolean(busy) || (Boolean(activeGameBusy) && activeGameBusy !== 'check')"
-                      @click="onCheckUpdate(activeGameMeta.id)"
-                    >
-                      检查更新
-                    </UiButton>
-                    <UiButton
-                      v-if="activeGameCaps?.updater"
-                      :variant="hasAvailableUpdate ? 'accent' : 'subtle'"
-                      size="sm"
-                      :loading="activeGameBusy === 'update'"
-                      :disabled="Boolean(busy) || (Boolean(activeGameBusy) && activeGameBusy !== 'update') || !gameStatus?.installed"
-                      @click="onStartGameUpdate(activeGameMeta.id)"
-                    >
-                      更新游戏
-                    </UiButton>
-                    <UiButton
-                      v-if="activeGameCaps?.updater"
-                      variant="subtle"
-                      size="sm"
-                      :loading="activeGameBusy === 'verify'"
-                      :disabled="Boolean(busy) || (Boolean(activeGameBusy) && activeGameBusy !== 'verify') || !gameStatus?.installed"
-                      @click="onStartGameVerify(activeGameMeta.id)"
-                    >
-                      校验修复
-                    </UiButton>
-                    <UiButton
-                      variant="subtle"
-                      size="sm"
-                      :loading="busy === 'launcher'"
-                      :disabled="Boolean(busy) && busy !== 'launcher'"
-                      @click="onOpenOfficialLauncher(activeGameMeta.id)"
-                    >
-                      打开官方启动器
-                    </UiButton>
-                  </div>
-                </UiSettingRow>
-
-                <UiSettingRow v-if="showActiveTaskStrip && activeGameTask" stacked>
-                  <div class="settings-task">
-                    <div class="settings-task__top">
-                      <div class="settings-task__stage">
-                        <span class="settings-task__label">{{ stageLabel(activeGameTask.stage) }}</span>
-                        <span v-if="activeGameTask.currentFile" class="settings-task__file mono">
-                          · {{ activeGameTask.currentFile }}
-                        </span>
-                      </div>
-
-                      <div class="settings-task__right">
-                        <span v-if="activeTaskMetaText" class="settings-task__meta mono">
-                          {{ activeTaskMetaText }}
-                        </span>
-                        <UiButton
-                          v-if="activeTaskRunning"
-                          variant="danger"
-                          size="sm"
-                          @click="cancelTask(activeGameMeta.id)"
+                      <button
+                        type="button"
+                        class="mgmt-path-trigger"
+                        :disabled="activeTaskRunning"
+                        @click="onPathBarClick(activeGameMeta)"
+                      >
+                        <span
+                          class="mgmt-path-bar__text mono"
+                          :class="{ 'is-empty': !activeGameCfg.gameDir }"
                         >
-                          取消
-                        </UiButton>
+                          {{ activeGameCfg.gameDir || '尚未定位游戏目录' }}
+                        </span>
+                      </button>
+                      <div class="mgmt-path-bar__actions">
                         <UiButton
-                          v-else
                           variant="ghost"
                           size="sm"
                           icon-only
-                          aria-label="关闭进度条"
-                          @click="dismissTask(activeGameMeta.id)"
+                          aria-label="打开游戏目录"
+                          :disabled="!activeGameCfg.gameDir"
+                          @click="onOpenGameDir(activeGameMeta.id)"
+                        >
+                          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <path
+                              d="M6.2 3.2h6.6v6.6M12.6 3.4 4.2 11.8"
+                              stroke="currentColor"
+                              stroke-width="1.4"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                            />
+                          </svg>
+                        </UiButton>
+                        <UiButton
+                          variant="ghost"
+                          size="sm"
+                          icon-only
+                          aria-label="清除游戏目录"
+                          :disabled="!activeGameCfg.gameDir || activeTaskRunning"
+                          @click="onClearGameDir(activeGameMeta.id)"
                         >
                           <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                             <path
                               d="M4 4l8 8M12 4l-8 8"
                               stroke="currentColor"
-                              stroke-width="1.5"
+                              stroke-width="1.4"
                               stroke-linecap="round"
                             />
                           </svg>
@@ -1461,28 +1460,114 @@ async function onOpenDataDir() {
                       </div>
                     </div>
 
-                    <UiProgress
-                      :value="activeTaskPercent"
-                      :indeterminate="activeTaskIndeterminate"
-                      :optical="!activeGameTask.error"
-                      :tone="activeGameTask.error ? 'danger' : 'accent'"
-                      size="sm"
-                    />
-
-                    <div v-if="activeGameTask.error" class="settings-task__error">
-                      <span class="settings-task__error-text selectable">{{ activeGameTask.error }}</span>
-                      <UiButton
-                        variant="subtle"
-                        size="sm"
-                        :disabled="Boolean(busy) && busy !== 'launcher'"
-                        @click="onOpenOfficialLauncher(activeGameMeta.id)"
-                      >
-                        打开官方启动器
-                      </UiButton>
+                    <div v-if="activeGameCfg.gameDir" class="mgmt-path-meta">
+                      <span class="mgmt-path-meta__size">
+                        <template v-if="activeDirSizeLoading">
+                          正在计算大小…
+                        </template>
+                        <template v-else-if="activeDirSize !== null">
+                          大小 <span class="mono">{{ formatBytes(activeDirSize) }}</span>
+                        </template>
+                        <template v-else>
+                          大小未知
+                        </template>
+                      </span>
                     </div>
                   </div>
                 </UiSettingRow>
               </UiSettingGroup>
+
+              <UiSettingGroup title="资源管理" class="mgmt-res-group">
+                <UiSettingRow
+                  label="更新与修复"
+                  :description="updateRowDescription"
+                >
+                  <div class="mgmt-row-actions">
+                    <template v-if="activeGameCaps?.updater">
+                      <UiButton
+                        v-if="activeGameBusy === 'update'"
+                        variant="danger"
+                        size="sm"
+                        @click="cancelTask(activeGameMeta.id)"
+                      >
+                        取消
+                      </UiButton>
+                      <UiButton
+                        v-else
+                        :variant="hasAvailableUpdate ? 'accent' : 'subtle'"
+                        size="sm"
+                        :loading="activeGameBusy === 'check'"
+                        :disabled="Boolean(activeGameBusy) || !gameStatus?.installed"
+                        @click="onSmartUpdateGame(activeGameMeta.id)"
+                      >
+                        更新游戏
+                      </UiButton>
+
+                      <UiButton
+                        v-if="activeGameBusy === 'verify'"
+                        variant="danger"
+                        size="sm"
+                        @click="cancelTask(activeGameMeta.id)"
+                      >
+                        取消
+                      </UiButton>
+                      <UiButton
+                        v-else
+                        variant="subtle"
+                        size="sm"
+                        :disabled="Boolean(activeGameBusy) || !gameStatus?.installed"
+                        @click="onStartGameVerify(activeGameMeta.id)"
+                      >
+                        校验修复
+                      </UiButton>
+                    </template>
+                  </div>
+                </UiSettingRow>
+
+                <div
+                  class="mgmt-res-progress"
+                  :class="{ 'is-active': activeTaskRunning || activeGameBusy === 'check' }"
+                  aria-hidden="true"
+                >
+                  <span
+                    v-if="activeGameBusy === 'check' || activeTaskIndeterminate"
+                    class="mgmt-res-progress__bar is-indeterminate"
+                  />
+                  <span
+                    v-else
+                    class="mgmt-res-progress__bar"
+                    :style="{ width: `${activeTaskPercent}%` }"
+                  />
+                </div>
+              </UiSettingGroup>
+
+              <div class="mgmt-danger-footer">
+                <button
+                  type="button"
+                  class="mgmt-uninstall-btn"
+                  :disabled="!gameStatus?.installed || activeTaskRunning || uninstallBusy"
+                  @click="onOpenUninstallModal(activeGameMeta.id)"
+                >
+                  <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M3 4.4h10M6.2 4.4V3.2a.8.8 0 0 1 .8-.8h2a.8.8 0 0 1 .8.8v1.2M4.4 4.4l.6 8.4a1.2 1.2 0 0 0 1.2 1.1h3.6a1.2 1.2 0 0 0 1.2-1.1l.6-8.4"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                  <span>卸载游戏</span>
+                </button>
+              </div>
+            </template>
+
+            <!-- GAME TAB 4: Home Cover -->
+            <template v-else>
+              <header class="pane-head">
+                <h2 class="pane-title">主页封面</h2>
+                <p class="pane-sub">自定义游戏主页背景与官方启动器快捷入口</p>
+              </header>
 
               <UiSettingGroup title="主页封面">
                 <UiSettingRow stacked>
@@ -1558,6 +1643,23 @@ async function onOpenDataDir() {
                   </div>
                 </UiSettingRow>
               </UiSettingGroup>
+
+              <UiSettingGroup title="快捷入口">
+                <UiSettingRow
+                  label="官方启动器"
+                  description="唤起游戏对应的官方启动器客户端"
+                >
+                  <UiButton
+                    variant="subtle"
+                    size="sm"
+                    :loading="busy === 'launcher'"
+                    :disabled="Boolean(busy) && busy !== 'launcher'"
+                    @click="onOpenOfficialLauncher(activeGameMeta.id)"
+                  >
+                    打开官方启动器
+                  </UiButton>
+                </UiSettingRow>
+              </UiSettingGroup>
             </template>
           </template>
         </section>
@@ -1584,6 +1686,77 @@ async function onOpenDataDir() {
       <template #footer>
         <UiButton variant="subtle" @click="cancelEnableFpsUnlock">取消</UiButton>
         <UiButton variant="accent" @click="confirmEnableFpsUnlock">我已知晓风险并启用</UiButton>
+      </template>
+    </UiDialog>
+
+    <!-- Strict Game Uninstall Confirmation Dialog -->
+    <UiDialog
+      v-model:open="showUninstallModal"
+      width="460px"
+      :title="`卸载${activeGameMeta?.name ?? '游戏'}`"
+      :subtitle="
+        uninstallInfo?.running
+          ? '检测到游戏正在运行'
+          : uninstallInfo?.hasOfficialUninstaller
+            ? '将调用官方卸载程序执行卸载'
+            : '未检测到官方卸载程序，需要确认直接删除目录'
+      "
+    >
+      <div v-if="uninstallInfo" class="uninstall-dialog-body">
+        <p v-if="uninstallInfo.running" class="uninstall-warn">
+          请先关闭正在运行的游戏进程，然后再执行卸载操作。
+        </p>
+
+        <template v-else-if="uninstallInfo.hasOfficialUninstaller">
+          <p class="uninstall-desc">
+            Aether 将启动官方卸载程序以安全卸载游戏：
+          </p>
+          <div class="uninstall-path mono selectable">
+            {{ uninstallInfo.uninstallerPath }}
+          </div>
+          <p class="uninstall-hint">
+            卸载完成后，可在游戏管理页刷新状态或清除目录路径配置。
+          </p>
+        </template>
+
+        <template v-else>
+          <p class="uninstall-warn">
+            未在安装目录中找到官方卸载程序。确认后将<strong>永久删除</strong>以下目录及其全部内容，并清除启动器路径配置（不可恢复）：
+          </p>
+          <div class="uninstall-path mono selectable">
+            {{ uninstallInfo.gameDir }}
+          </div>
+          <p class="uninstall-size">
+            预计释放空间：<span class="mono">{{ formatBytes(uninstallInfo.sizeBytes) }}</span>
+          </p>
+        </template>
+      </div>
+
+      <template #footer>
+        <UiButton
+          variant="subtle"
+          :disabled="uninstallBusy"
+          @click="showUninstallModal = false"
+        >
+          取消
+        </UiButton>
+        <UiButton
+          v-if="uninstallInfo && !uninstallInfo.running && uninstallInfo.hasOfficialUninstaller"
+          variant="accent"
+          :loading="uninstallBusy"
+          @click="onConfirmUninstall"
+        >
+          启动官方卸载程序
+        </UiButton>
+        <UiButton
+          v-else
+          variant="danger"
+          :loading="uninstallBusy"
+          :disabled="!uninstallInfo || uninstallInfo.running"
+          @click="onConfirmUninstall"
+        >
+          确认卸载并删除目录
+        </UiButton>
       </template>
     </UiDialog>
   </div>
@@ -1844,85 +2017,213 @@ async function onOpenDataDir() {
   padding: 0 2px;
 }
 
-.version-summary {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.maintenance-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.settings-task {
+.mgmt-dir-block {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
 }
 
-.settings-task__top {
+.mgmt-path-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  border-radius: var(--ae-r-sm);
+  background-color: var(--ae-input-well);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   min-width: 0;
+  transition:
+    border-color var(--ae-dur-fast) var(--ae-ease),
+    background-color var(--ae-dur-fast) var(--ae-ease);
 }
 
-.settings-task__stage {
+.mgmt-path-bar:hover:not(.is-locked) {
+  border-color: rgba(255, 255, 255, 0.16);
+  background-color: var(--ae-input-well-hover);
+}
+
+.mgmt-path-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
   display: flex;
-  align-items: baseline;
-  gap: 4px;
+  align-items: center;
+  overflow: hidden;
+  font-family: inherit;
+}
+
+.mgmt-path-trigger:disabled {
+  cursor: not-allowed;
+}
+
+.mgmt-path-bar__text {
   min-width: 0;
   font-size: var(--ae-text-sm);
-  color: var(--ae-text-primary);
-}
-
-.settings-task__label {
-  font-weight: 500;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.settings-task__file {
-  color: var(--ae-text-tertiary);
-  font-size: var(--ae-text-xs);
+  color: rgba(232, 238, 248, 0.9);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.settings-task__right {
-  display: flex;
+.mgmt-path-bar__text.is-empty {
+  font-family: var(--ae-font-sans);
+  font-style: italic;
+  color: var(--ae-text-tertiary);
+}
+
+.mgmt-path-bar__actions {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
-.settings-task__meta {
-  font-size: var(--ae-text-xs);
-  color: var(--ae-text-secondary);
-  white-space: nowrap;
-}
-
-.settings-task__error {
+.mgmt-path-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 2px;
+  padding: 0 2px;
+  font-size: var(--ae-text-xs);
+  color: var(--ae-text-secondary);
 }
 
-.settings-task__error-text {
+.mgmt-path-meta__size {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: rgba(216, 224, 238, 0.68);
+}
+
+.mgmt-res-group :deep(.ae-setting-group__card) {
+  position: relative;
+}
+
+.mgmt-res-group :deep(.ae-setting-row__desc) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mgmt-res-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.mgmt-res-progress.is-active {
+  opacity: 1;
+}
+
+.mgmt-res-progress__bar {
+  display: block;
+  height: 100%;
+  background: var(--ae-optical-shimmer);
+  border-radius: 1px;
+  transition: width 160ms var(--ae-ease);
+}
+
+.mgmt-res-progress__bar.is-indeterminate {
+  width: 40%;
+  animation: ae-indeterminate 1.4s var(--ae-ease) infinite;
+}
+
+.mgmt-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mgmt-danger-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 4px 0;
+}
+
+.mgmt-uninstall-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--ae-font-sans);
   font-size: var(--ae-text-xs);
+  color: rgba(216, 224, 238, 0.56);
+  cursor: pointer;
+  border-radius: var(--ae-r-sm);
+  transition: color var(--ae-dur-fast) var(--ae-ease), opacity var(--ae-dur-fast) var(--ae-ease);
+}
+
+.mgmt-uninstall-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.mgmt-uninstall-btn:hover:not(:disabled) {
   color: var(--ae-danger);
-  line-height: 1.4;
+}
+
+.mgmt-uninstall-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.uninstall-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: var(--ae-text-sm);
+  line-height: 1.55;
+  color: var(--ae-text-secondary);
+}
+
+.uninstall-desc,
+.uninstall-warn,
+.uninstall-hint,
+.uninstall-size {
+  margin: 0;
+}
+
+.uninstall-warn strong {
+  color: var(--ae-danger);
+  font-weight: 600;
+}
+
+.uninstall-path {
+  padding: 8px 10px;
+  border-radius: var(--ae-r-sm);
+  background-color: var(--ae-input-well);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--ae-text-primary);
+  font-size: var(--ae-text-xs);
+  word-break: break-all;
+}
+
+.uninstall-hint {
+  font-size: var(--ae-text-xs);
+  color: var(--ae-text-tertiary);
+}
+
+.uninstall-size {
+  font-size: var(--ae-text-xs);
+  color: var(--ae-text-primary);
 }
 
 .cover-preview-row {

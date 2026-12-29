@@ -125,6 +125,16 @@ type TaskProgress struct {
 	Error            string  `json:"error,omitempty"`
 }
 
+// UninstallInfo reports installation metadata and uninstaller availability for a game.
+type UninstallInfo struct {
+	Game                   string `json:"game"`
+	GameDir                string `json:"gameDir"`
+	SizeBytes              int64  `json:"sizeBytes"`
+	Running                bool   `json:"running"`
+	HasOfficialUninstaller bool   `json:"hasOfficialUninstaller"`
+	UninstallerPath        string `json:"uninstallerPath,omitempty"`
+}
+
 // SplitExtraArgs splits a command-line argument string into individual arguments,
 // respecting single and double quotes.
 func SplitExtraArgs(raw string) []string {
