@@ -14,7 +14,6 @@ import {
   type GameConfig,
   type GameMeta,
   type UninstallInfo,
-  type WindowMaterial,
 } from '../api'
 import { useGameTasks } from '../composables/useGameTasks'
 import {
@@ -25,17 +24,18 @@ import {
   UiNavList,
   UiPanel,
   UiSegmented,
-  UiSelect,
   UiSettingGroup,
   UiSettingRow,
+  UiSlider,
   UiSwitch,
   type UiNavItem,
   type UiSegmentedItem,
-  type UiSelectOption,
 } from './ui'
 
-type LauncherTab = 'general' | 'download' | 'about'
-type GameTab = 'launch' | 'graphics' | 'management' | 'cover'
+type LauncherTab = 'general' | 'about'
+type GameTab = 'launch' | 'management' | 'cover'
+
+const GITHUB_REPO_URL = 'https://github.com/YOYOYOAKE/aether'
 
 const props = defineProps<{
   scope: 'launcher' | string
@@ -62,7 +62,8 @@ const busy = ref('')
 const saving = ref(false)
 const dirty = ref(false)
 const feedback = ref<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null)
-const showFpsModal = ref(false)
+const fpsRiskArmed = ref(false)
+const fpsBounceOn = ref(false)
 const showUninstallModal = ref(false)
 const uninstallInfo = ref<UninstallInfo | null>(null)
 const uninstallBusy = ref(false)
@@ -93,10 +94,19 @@ const speedLimitInput = ref(String(props.config.download?.speedLimitKBps ?? 0))
 const widthInput = ref('')
 const heightInput = ref('')
 const extraArgsInput = ref('')
-const customFpsInput = ref('120')
+const fpsSliderValue = ref(120)
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null
+let fpsBounceTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearFpsBounce() {
+  if (fpsBounceTimer) {
+    clearTimeout(fpsBounceTimer)
+    fpsBounceTimer = null
+  }
+  fpsBounceOn.value = false
+}
 
 function setFeedback(next: { type: 'ok' | 'warn' | 'err'; text: string } | null) {
   if (feedbackTimer) {
@@ -169,39 +179,34 @@ const activeDirSizeLoading = computed(() =>
   activeGameId.value ? Boolean(dirSizeLoadingByGame.value[activeGameId.value]) : false,
 )
 const hasAvailableUpdate = computed(() => versionInfo.value?.status === 'update_available')
-const hasGraphicsTab = computed(() =>
+const hasGraphicsControls = computed(() =>
   Boolean(activeGameCaps.value?.renderModes?.length || activeGameCaps.value?.fpsUnlock),
 )
-const graphicsTabSubtitle = computed(() => {
-  const hasRenderModes = Boolean(activeGameCaps.value?.renderModes?.length)
-  const hasFpsUnlock = Boolean(activeGameCaps.value?.fpsUnlock)
-  if (hasRenderModes && hasFpsUnlock) return '图形渲染接口与帧率上限偏好'
-  if (hasRenderModes) return '选择游戏客户端的首选图形渲染接口'
-  if (hasFpsUnlock) return '自定义游戏目标帧率上限与提权策略'
-  return '图形渲染接口与帧率上限偏好'
+const graphicsGroupTitle = computed(() => {
+  const hasRender = Boolean(activeGameCaps.value?.renderModes?.length)
+  const hasFps = Boolean(activeGameCaps.value?.fpsUnlock)
+  if (hasFps && !hasRender) return '解锁帧率上限'
+  if (hasRender && !hasFps) return '画面渲染'
+  return '画面与帧率'
 })
 const renderMode = computed(() => getRenderMode(activeGameCfg.value))
 const fpsUnlock = computed<FPSUnlockConfig>(() => getFPSUnlockConfig(activeGameCfg.value))
+const fpsSwitchVisualValue = computed(() => fpsUnlock.value.enabled || fpsBounceOn.value)
 
 const LAUNCHER_NAV_ITEMS: UiNavItem[] = [
-  { id: 'general', label: '常规与窗口' },
-  { id: 'download', label: '下载与存储' },
-  { id: 'about', label: '关于 Aether' },
+  { id: 'general', label: '常规' },
+  { id: 'about', label: '关于' },
 ]
 
-const GAME_NAV_ITEMS = computed<UiNavItem[]>(() => {
-  const items: UiNavItem[] = [{ id: 'launch', label: '启动设置' }]
-  if (hasGraphicsTab.value) {
-    items.push({ id: 'graphics', label: '画面与帧率' })
-  }
-  items.push({
+const GAME_NAV_ITEMS = computed<UiNavItem[]>(() => [
+  { id: 'launch', label: '启动设置' },
+  {
     id: 'management',
     label: '游戏管理',
     badge: hasAvailableUpdate.value ? '新版' : undefined,
-  })
-  items.push({ id: 'cover', label: '主页封面' })
-  return items
-})
+  },
+  { id: 'cover', label: '主页封面' },
+])
 
 const currentNavModel = computed(() => (isLauncherScope.value ? launcherTab.value : gameTab.value))
 const currentNavItems = computed(() =>
@@ -216,31 +221,25 @@ function onNavSelect(id: string) {
   }
 }
 
-const MATERIAL_ITEMS: UiSegmentedItem[] = [
-  { id: 'mica', label: 'Win11 Mica' },
-  { id: 'acrylic', label: '亚克力' },
-  { id: 'solid', label: '纯色' },
+const CLOSE_ACTION_ITEMS: UiSegmentedItem[] = [
+  { id: 'quit', label: '完全退出' },
+  { id: 'tray', label: '最小化到托盘' },
 ]
 
-const CLOSE_ACTION_OPTIONS: UiSelectOption[] = [
-  { value: 'quit', label: '完全退出' },
-  { value: 'tray', label: '最小化到托盘' },
-]
-
-const AFTER_LAUNCH_OPTIONS: UiSelectOption[] = [
-  { value: 'tray', label: '最小化到托盘' },
-  { value: 'quit', label: '完全退出' },
-  { value: 'none', label: '无操作' },
+const AFTER_LAUNCH_ITEMS: UiSegmentedItem[] = [
+  { id: 'tray', label: '最小化到托盘' },
+  { id: 'quit', label: '完全退出' },
+  { id: 'none', label: '无操作' },
 ]
 
 const RENDER_MODE_LABELS: Record<string, string> = {
-  vulkan: 'Vulkan 优先（推荐）',
-  dx11: 'DirectX 11 优先',
+  vulkan: 'Vulkan',
+  dx11: 'DirectX 11',
 }
 
-const renderModeOptions = computed<UiSelectOption[]>(() =>
+const renderModeItems = computed<UiSegmentedItem[]>(() =>
   (activeGameCaps.value?.renderModes ?? []).map((mode) => ({
-    value: mode,
+    id: mode,
     label: RENDER_MODE_LABELS[mode] ?? mode,
   })),
 )
@@ -250,21 +249,6 @@ const activeBackground = computed(() =>
 )
 
 const reopenDisabled = computed(() => draft.value.window.afterLaunch === 'quit')
-
-const materialModel = computed<string>({
-  get: () => draft.value.window.material || 'mica',
-  set: (val) => {
-    const mat: WindowMaterial = val === 'acrylic' || val === 'solid' ? val : 'mica'
-    draft.value = {
-      ...draft.value,
-      window: {
-        ...draft.value.window,
-        material: mat,
-      },
-    }
-    void persistNow()
-  },
-})
 
 const closeActionModel = computed<string>({
   get: () => draft.value.window.closeAction || 'quit',
@@ -319,7 +303,7 @@ function syncGameInputs() {
   widthInput.value = cfg.width > 0 ? String(cfg.width) : ''
   heightInput.value = cfg.height > 0 ? String(cfg.height) : ''
   extraArgsInput.value = cfg.extraArgs ?? ''
-  customFpsInput.value = String(getFPSUnlockConfig(cfg).targetFPS || 120)
+  fpsSliderValue.value = Math.min(360, Math.max(60, getFPSUnlockConfig(cfg).targetFPS || 120))
 }
 
 watch(
@@ -338,12 +322,10 @@ watch(
   () => props.scope,
   (nextScope) => {
     setFeedback(null)
-    showFpsModal.value = false
+    fpsRiskArmed.value = false
+    clearFpsBounce()
     showUninstallModal.value = false
     if (nextScope !== 'launcher') {
-      if (gameTab.value === 'graphics' && !hasGraphicsTab.value) {
-        gameTab.value = 'launch'
-      }
       syncGameInputs()
       if (activeGameId.value) {
         void refreshGameStatus(activeGameId.value, false)
@@ -378,6 +360,7 @@ onBeforeUnmount(() => {
     clearTimeout(feedbackTimer)
     feedbackTimer = null
   }
+  clearFpsBounce()
   if (debounceTimer) {
     clearTimeout(debounceTimer)
     debounceTimer = null
@@ -463,7 +446,7 @@ function getGameCfg(gameId: string): GameConfig {
 
 function setGamePath(
   gameId: string,
-  key: 'gameDir' | 'launcherPath',
+  key: 'gameDir',
   value: string,
   immediate = false,
 ) {
@@ -593,20 +576,6 @@ async function browseGameDir(game: GameMeta) {
   }
 }
 
-async function browseLauncherPath(game: GameMeta) {
-  setFeedback(null)
-  try {
-    const file = await api.config.pickFile(`选择${game.name}官方启动器`, 'exe')
-    if (file) {
-      setGamePath(game.id, 'launcherPath', file, true)
-    } else if (api.isPreview) {
-      setFeedback({ type: 'warn', text: '预览模式不支持系统文件选择对话框。' })
-    }
-  } catch (err) {
-    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
-  }
-}
-
 async function onPathBarClick(game: GameMeta) {
   if (activeTaskRunning.value) return
   if (getGameCfg(game.id).gameDir) {
@@ -625,7 +594,6 @@ async function onPathBarClick(game: GameMeta) {
           [game.id]: {
             ...current,
             gameDir: res.gameDir || current.gameDir,
-            launcherPath: res.launcherPath || current.launcherPath,
           },
         },
       }
@@ -640,33 +608,34 @@ async function onPathBarClick(game: GameMeta) {
 
 function onToggleFpsUnlock(nextEnabled: boolean) {
   if (!nextEnabled) {
+    fpsRiskArmed.value = false
+    clearFpsBounce()
     patchFpsUnlock({ enabled: false })
     return
   }
-  showFpsModal.value = true
-}
-
-function confirmEnableFpsUnlock() {
-  showFpsModal.value = false
+  if (!fpsRiskArmed.value) {
+    clearFpsBounce()
+    fpsBounceOn.value = true
+    fpsRiskArmed.value = true
+    fpsBounceTimer = setTimeout(() => {
+      fpsBounceOn.value = false
+      fpsBounceTimer = null
+    }, 180)
+    return
+  }
+  fpsRiskArmed.value = false
+  clearFpsBounce()
   patchFpsUnlock({ enabled: true, acknowledgedRisk: true })
 }
 
-function cancelEnableFpsUnlock() {
-  showFpsModal.value = false
+function onFpsSliderInput(val: number) {
+  fpsSliderValue.value = Math.min(360, Math.max(60, Math.round(val)))
 }
 
-function setPresetFps(fps: number) {
-  customFpsInput.value = String(fps)
-  patchFpsUnlock({ targetFPS: fps })
-}
-
-function applyCustomFps() {
-  const val = Number.parseInt(customFpsInput.value, 10)
-  if (!Number.isFinite(val) || val < 60 || val > 360) {
-    setFeedback({ type: 'warn', text: '目标帧率请输入 60 ~ 360 之间的整数。' })
-    return
-  }
-  patchFpsUnlock({ targetFPS: val })
+function onFpsSliderCommit(val: number) {
+  const clamped = Math.min(360, Math.max(60, Math.round(val)))
+  fpsSliderValue.value = clamped
+  patchFpsUnlock({ targetFPS: clamped })
 }
 
 async function onSmartUpdateGame(id: string) {
@@ -773,19 +742,6 @@ async function onConfirmUninstall() {
   }
 }
 
-async function onOpenOfficialLauncher(gameId: string) {
-  busy.value = 'launcher'
-  setFeedback(null)
-  try {
-    await api.launcher.openOfficialLauncher(gameId)
-    setFeedback({ type: 'ok', text: '已唤起官方启动器。' })
-  } catch (err) {
-    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
-  } finally {
-    busy.value = ''
-  }
-}
-
 async function pickCover(game: GameMeta) {
   busy.value = 'cover'
   setFeedback(null)
@@ -823,6 +779,15 @@ async function onOpenDataDir() {
     if (api.isPreview) {
       setFeedback({ type: 'warn', text: '预览模式无法打开本地资源管理器。' })
     }
+  } catch (err) {
+    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
+  }
+}
+
+async function onOpenGitHub() {
+  setFeedback(null)
+  try {
+    await api.config.openExternalURL(GITHUB_REPO_URL)
   } catch (err) {
     setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
   }
@@ -891,9 +856,6 @@ async function onOpenDataDir() {
                 {{ isLauncherScope ? '启动器设置' : (activeGameMeta?.name ?? '游戏设置') }}
               </h1>
             </div>
-            <span class="settings-rail__sub">
-              {{ isLauncherScope ? 'Aether 全局配置' : '国服官服 · 游戏设置' }}
-            </span>
           </div>
 
           <UiNavList
@@ -910,22 +872,6 @@ async function onOpenDataDir() {
                 <circle cx="4.3" cy="4.1" r="0.6" fill="currentColor" />
                 <circle cx="6.4" cy="4.1" r="0.6" fill="currentColor" />
               </svg>
-              <!-- Launcher: download -->
-              <svg v-else-if="item.id === 'download'" viewBox="0 0 16 16" fill="none">
-                <path
-                  d="M8 2.4v7.4m0 0L5.2 7m2.8 2.8L10.8 7"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-                <path
-                  d="M2.6 11.2v1.2a1.2 1.2 0 0 0 1.2 1.2h8.4a1.2 1.2 0 0 0 1.2-1.2v-1.2"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                />
-              </svg>
               <!-- Game: launch (play triangle) -->
               <svg v-else-if="item.id === 'launch'" viewBox="0 0 16 16" fill="none">
                 <path
@@ -934,11 +880,6 @@ async function onOpenDataDir() {
                   stroke-width="1.3"
                   stroke-linejoin="round"
                 />
-              </svg>
-              <!-- Game: graphics (monitor) -->
-              <svg v-else-if="item.id === 'graphics'" viewBox="0 0 16 16" fill="none">
-                <rect x="2" y="2.8" width="12" height="8.4" rx="1.5" stroke="currentColor" stroke-width="1.35" />
-                <path d="M5.6 13.4h4.8M8 11.2v2.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
               </svg>
               <!-- Game: management (folder/box) -->
               <svg v-else-if="item.id === 'management'" viewBox="0 0 16 16" fill="none">
@@ -975,53 +916,37 @@ async function onOpenDataDir() {
         <section class="settings-pane">
           <!-- ==================== LAUNCHER SCOPE ==================== -->
           <template v-if="isLauncherScope">
-            <!-- TAB 1: General & Window -->
+            <!-- TAB 1: General -->
             <template v-if="launcherTab === 'general'">
               <header class="pane-head">
-                <h2 class="pane-title">常规与窗口</h2>
-                <p class="pane-sub">统一深色光学 Fluent 材质与启动器窗口生命周期</p>
+                <h2 class="pane-title">常规</h2>
               </header>
 
-              <UiSettingGroup title="外观材质">
-                <UiSettingRow
-                  label="窗口材质"
-                  description="Win11 Mica 透出桌面色温；亚克力呈现磨砂质感；纯色关闭半透明"
-                >
-                  <UiSegmented
-                    v-model="materialModel"
-                    :items="MATERIAL_ITEMS"
-                    variant="pill"
-                    size="sm"
-                    aria-label="窗口材质"
-                  />
-                </UiSettingRow>
-              </UiSettingGroup>
-
-              <UiSettingGroup title="窗口与生命周期">
+              <UiSettingGroup title="窗口行为">
                 <UiSettingRow
                   label="关闭窗口时"
-                  description="点击窗口右上角关闭按钮后的默认行为"
+                  description="点击窗口右上角关闭按钮后的默认窗口行为"
                 >
-                  <div class="control-select">
-                    <UiSelect
-                      v-model="closeActionModel"
-                      :options="CLOSE_ACTION_OPTIONS"
-                      aria-label="关闭窗口时"
-                    />
-                  </div>
+                  <UiSegmented
+                    v-model="closeActionModel"
+                    :items="CLOSE_ACTION_ITEMS"
+                    variant="pill"
+                    size="sm"
+                    aria-label="关闭窗口时"
+                  />
                 </UiSettingRow>
 
                 <UiSettingRow
                   label="启动游戏后"
-                  description="成功拉起游戏客户端进程后的启动器状态"
+                  description="启动游戏后的默认窗口行为"
                 >
-                  <div class="control-select">
-                    <UiSelect
-                      v-model="afterLaunchModel"
-                      :options="AFTER_LAUNCH_OPTIONS"
-                      aria-label="启动游戏后"
-                    />
-                  </div>
+                  <UiSegmented
+                    v-model="afterLaunchModel"
+                    :items="AFTER_LAUNCH_ITEMS"
+                    variant="pill"
+                    size="sm"
+                    aria-label="启动游戏后"
+                  />
                 </UiSettingRow>
 
                 <UiSettingRow
@@ -1029,23 +954,15 @@ async function onOpenDataDir() {
                   :description="
                     reopenDisabled
                       ? '“启动游戏后”已设为完全退出，启动器进程将结束，无法自动重新显示'
-                      : '监测到游戏进程结束后自动恢复显示 Aether 主窗口'
+                      : '游戏结束后恢复启动器主窗口显示'
                   "
                   :warn-description="reopenDisabled"
                 >
                   <UiSwitch v-model="reopenModel" :disabled="reopenDisabled" />
                 </UiSettingRow>
               </UiSettingGroup>
-            </template>
 
-            <!-- TAB 2: Download & Storage -->
-            <template v-else-if="launcherTab === 'download'">
-              <header class="pane-head">
-                <h2 class="pane-title">下载与存储</h2>
-                <p class="pane-sub">客户端更新网络并发控制与便携数据目录</p>
-              </header>
-
-              <UiSettingGroup title="网络与并发">
+              <UiSettingGroup title="下载">
                 <UiSettingRow
                   label="最大并发下载数"
                   description="同时下载分片或校验文件的并发连接数量（1 – 16）"
@@ -1085,24 +1002,41 @@ async function onOpenDataDir() {
                 </UiSettingRow>
               </UiSettingGroup>
 
-              <UiSettingGroup title="便携数据目录">
+              <UiSettingGroup title="数据">
                 <UiSettingRow
+                  stacked
                   label="数据存储位置"
-                  description="所有配置文件、封面缓存与抽卡记录均存放于此目录，零注册表残留"
+                  description="配置文件、游戏数据、封面缓存等的存储目录"
                 >
-                  <UiButton variant="subtle" size="sm" @click="onOpenDataDir">
-                    打开 data 目录
-                  </UiButton>
-                  <template #extra>
-                    <div class="datadir-path selectable">
+                  <div class="mgmt-path-bar is-readonly">
+                    <span class="mgmt-path-bar__text mono selectable">
                       {{ dataDir || './data' }}
+                    </span>
+                    <div class="mgmt-path-bar__actions">
+                      <UiButton
+                        variant="ghost"
+                        size="sm"
+                        icon-only
+                        aria-label="打开数据目录"
+                        @click="onOpenDataDir"
+                      >
+                        <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path
+                            d="M6.2 3.2h6.6v6.6M12.6 3.4 4.2 11.8"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                        </svg>
+                      </UiButton>
                     </div>
-                  </template>
+                  </div>
                 </UiSettingRow>
               </UiSettingGroup>
             </template>
 
-            <!-- TAB 3: About Aether -->
+            <!-- TAB 2: About -->
             <template v-else>
               <div class="about-stage">
                 <!-- Approved Circular Newton's Rings Optical Lens SVG Logo (64x64) -->
@@ -1175,93 +1109,46 @@ async function onOpenDataDir() {
                 </svg>
 
                 <h2 class="about-title">Aether</h2>
-                <p class="about-desc">轻量、便携、零账号体系的 Windows 游戏启动器</p>
+                <p class="about-desc">轻量、美观、便携的 Windows 游戏启动器</p>
 
                 <div class="about-badges">
-                  <UiBadge variant="glass">Dark Optical Fluent</UiBadge>
-                  <UiBadge variant="glass">零云账号</UiBadge>
-                  <UiBadge variant="glass">单目录便携</UiBadge>
+                  <UiBadge v-for="g in props.games" :key="g.id" variant="glass">
+                    {{ g.name }}
+                  </UiBadge>
                 </div>
 
-                <div class="about-group">
-                  <UiSettingGroup title="便携运行环境">
-                    <UiSettingRow
-                      label="数据目录"
-                      description="配置、背景封面与抽卡历史均完整保存于本地目录，无需安装或注册表写入，拷贝即可迁移。"
-                    >
-                      <UiButton variant="subtle" size="sm" @click="onOpenDataDir">
-                        打开 data 目录
-                      </UiButton>
-                      <template #extra>
-                        <div class="datadir-path selectable">
-                          {{ dataDir || './data' }}
-                        </div>
-                      </template>
-                    </UiSettingRow>
-                  </UiSettingGroup>
-                </div>
+                <button
+                  type="button"
+                  class="about-github-link"
+                  @click="onOpenGitHub"
+                >
+                  <svg class="about-github-link__icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                    <path d="M8 1.2a6.8 6.8 0 0 0-2.15 13.25c.34.06.46-.15.46-.33v-1.26c-1.88.41-2.28-.8-2.28-.8-.31-.78-.75-.99-.75-.99-.61-.42.05-.41.05-.41.68.05 1.03.7 1.03.7.6 1.03 1.58.73 1.96.56.06-.44.24-.73.43-.9-1.5-.17-3.08-.75-3.08-3.34 0-.74.26-1.34.7-1.82-.07-.17-.3-.86.07-1.79 0 0 .57-.18 1.87.7a6.5 6.5 0 0 1 3.4 0c1.3-.88 1.87-.7 1.87-.7.37.93.14 1.62.07 1.79.44.48.7 1.08.7 1.82 0 2.6-1.58 3.17-3.09 3.34.24.21.46.62.46 1.26v1.87c0 .18.12.4.47.33A6.8 6.8 0 0 0 8 1.2Z" />
+                  </svg>
+                  <span class="about-github-link__repo mono">YOYOYOAKE/aether</span>
+                  <svg class="about-github-link__arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M6.2 3.2h6.6v6.6M12.6 3.4 4.2 11.8"
+                      stroke="currentColor"
+                      stroke-width="1.4"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    />
+                  </svg>
+                </button>
               </div>
             </template>
           </template>
 
           <!-- ==================== PER-GAME SCOPE ==================== -->
           <template v-else-if="activeGameMeta">
-            <!-- GAME TAB 1: Launch Settings -->
+            <!-- GAME TAB 1: Launch Settings (Unified Window, Args, Graphics & FPS) -->
             <template v-if="gameTab === 'launch'">
               <header class="pane-head">
                 <h2 class="pane-title">启动设置</h2>
-                <p class="pane-sub">官方启动器路径、启动行为与窗口参数</p>
               </header>
 
-              <UiSettingGroup title="官方启动器">
-                <UiSettingRow stacked label="官方启动器路径">
-                  <div class="path-input-row">
-                    <UiInput
-                      class="path-input-row__input"
-                      size="sm"
-                      mono
-                      placeholder="可选：launcher.exe 路径"
-                      :model-value="activeGameCfg.launcherPath"
-                      :aria-label="`${activeGameMeta.name} 官方启动器路径`"
-                      @update:model-value="setGamePath(activeGameMeta.id, 'launcherPath', $event)"
-                      @blur="persistNow()"
-                    />
-                    <UiButton
-                      variant="subtle"
-                      size="sm"
-                      class="path-input-row__btn"
-                      :disabled="Boolean(busy)"
-                      @click="browseLauncherPath(activeGameMeta)"
-                    >
-                      浏览
-                    </UiButton>
-                  </div>
-                </UiSettingRow>
-              </UiSettingGroup>
-
-              <UiSettingGroup title="启动行为">
-                <UiSettingRow
-                  label="无边框窗口"
-                  description="使用无边框全屏窗口模式启动游戏"
-                >
-                  <UiSwitch
-                    :model-value="activeGameCfg.borderless"
-                    @update:model-value="patchActiveGame({ borderless: $event }, true)"
-                  />
-                </UiSettingRow>
-
-                <UiSettingRow
-                  label="以管理员运行"
-                  description="启动游戏时请求系统管理员权限"
-                >
-                  <UiSwitch
-                    :model-value="activeGameCfg.runAsAdmin"
-                    @update:model-value="patchActiveGame({ runAsAdmin: $event }, true)"
-                  />
-                </UiSettingRow>
-              </UiSettingGroup>
-
-              <UiSettingGroup title="窗口与参数">
+              <UiSettingGroup title="启动与窗口">
                 <UiSettingRow
                   label="窗口分辨率"
                   description="留空沿用游戏内设置"
@@ -1296,6 +1183,16 @@ async function onOpenDataDir() {
                 </UiSettingRow>
 
                 <UiSettingRow
+                  label="无边框窗口"
+                  description="隐藏窗口标题栏与边框"
+                >
+                  <UiSwitch
+                    :model-value="activeGameCfg.borderless"
+                    @update:model-value="patchActiveGame({ borderless: $event }, true)"
+                  />
+                </UiSettingRow>
+
+                <UiSettingRow
                   stacked
                   label="附加启动参数"
                   description="传递给游戏客户端的额外命令行参数"
@@ -1310,95 +1207,79 @@ async function onOpenDataDir() {
                     @keydown.enter="commitExtraArgs"
                   />
                 </UiSettingRow>
-              </UiSettingGroup>
-            </template>
 
-            <!-- GAME TAB 2: Graphics & FPS -->
-            <template v-else-if="gameTab === 'graphics'">
-              <header class="pane-head">
-                <h2 class="pane-title">画面与帧率</h2>
-                <p class="pane-sub">{{ graphicsTabSubtitle }}</p>
-              </header>
-
-              <UiSettingGroup
-                v-if="activeGameCaps?.renderModes?.length"
-                title="图形接口"
-              >
                 <UiSettingRow
-                  label="渲染模式"
-                  description="保存后于下次启动游戏时生效"
+                  label="以管理员身份运行"
+                  description="启动游戏时请求系统管理员权限"
                 >
-                  <div class="control-select-wide">
-                    <UiSelect
-                      :model-value="renderMode"
-                      :options="renderModeOptions"
-                      aria-label="渲染模式"
-                      @update:model-value="patchActiveExtra({ renderMode: $event })"
-                    />
-                  </div>
+                  <UiSwitch
+                    :model-value="activeGameCfg.runAsAdmin"
+                    @update:model-value="patchActiveGame({ runAsAdmin: $event }, true)"
+                  />
                 </UiSettingRow>
               </UiSettingGroup>
 
-              <template v-if="activeGameCaps?.fpsUnlock">
-                <UiSettingGroup title="帧率解锁">
+              <UiSettingGroup v-if="hasGraphicsControls" :title="graphicsGroupTitle">
+                <UiSettingRow
+                  v-if="activeGameCaps?.renderModes?.length"
+                  label="渲染模式"
+                  description="保存后于下次启动游戏时生效"
+                >
+                  <UiSegmented
+                    :model-value="renderMode"
+                    :items="renderModeItems"
+                    variant="pill"
+                    size="sm"
+                    aria-label="渲染模式"
+                    @update:model-value="patchActiveExtra({ renderMode: $event })"
+                  />
+                </UiSettingRow>
+
+                <template v-if="activeGameCaps?.fpsUnlock">
                   <UiSettingRow
-                    label="解锁帧率上限"
+                    label="启用解锁"
                     description="启动游戏后自动应用目标帧率"
                   >
-                    <UiSwitch
-                      :model-value="fpsUnlock.enabled"
-                      @update:model-value="onToggleFpsUnlock"
-                    />
-                  </UiSettingRow>
-
-                  <UiSettingRow label="预设帧率">
-                    <div class="fps-preset-row">
-                      <UiButton
-                        v-for="fps in [60, 90, 120]"
-                        :key="fps"
-                        :variant="fpsUnlock.targetFPS === fps ? 'accent' : 'subtle'"
-                        size="sm"
-                        pill
-                        class="mono"
-                        @click="setPresetFps(fps)"
-                      >
-                        {{ fps }}
-                      </UiButton>
+                    <div class="fps-switch-wrap">
+                      <Transition name="fade">
+                        <span v-if="fpsRiskArmed && !fpsUnlock.enabled" class="fps-inline-warn">
+                          需管理员权限且存在违规风险，再次点击确认启用
+                        </span>
+                      </Transition>
+                      <UiSwitch
+                        :model-value="fpsSwitchVisualValue"
+                        @update:model-value="onToggleFpsUnlock"
+                      />
                     </div>
                   </UiSettingRow>
 
                   <UiSettingRow
-                    label="自定义帧率"
-                    description="范围 60 – 360 FPS"
+                    stacked
+                    label="目标帧率"
+                    description="拖动滑块、点击节点或按键盘左右方向键微调"
                   >
-                    <div class="fps-custom-controls">
-                      <UiInput
-                        v-model="customFpsInput"
-                        size="sm"
-                        align="center"
-                        type="number"
-                        mono
-                        placeholder="120"
-                        aria-label="自定义目标帧率"
-                        class="fps-custom-input"
-                        @keydown.enter="applyCustomFps"
-                      />
-                      <UiButton variant="subtle" size="sm" @click="applyCustomFps">应用</UiButton>
-                    </div>
+                    <UiSlider
+                      block
+                      :model-value="fpsSliderValue"
+                      :min="60"
+                      :max="360"
+                      :step="1"
+                      :marks="[60, 90, 120, 144, 180, 240, 360]"
+                      unit="FPS"
+                      :disabled="!fpsUnlock.enabled"
+                      aria-label="目标帧率"
+                      @update:model-value="onFpsSliderInput"
+                      @change="onFpsSliderCommit"
+                    />
                   </UiSettingRow>
-                </UiSettingGroup>
-
-                <p class="calm-notice">
-                  启用需触发系统 UAC 管理员提权，并通过后台无界面进程（<span class="mono">Aether.exe genshin --fps-unlock</span>）修改运行中游戏内存，存在理论 ToS 风险；版本特征码不匹配时将自动安全退出且绝不盲写。
-                </p>
-              </template>
+                </template>
+              </UiSettingGroup>
             </template>
 
-            <!-- GAME TAB 3: Game Management -->
+            <!-- GAME TAB 2: Game Management -->
             <template v-else-if="gameTab === 'management'">
               <header class="pane-head">
                 <h2 class="pane-title">游戏管理</h2>
-                <p class="pane-sub">游戏安装目录、资源维护与卸载</p>
               </header>
 
               <UiSettingGroup title="游戏安装目录">
@@ -1562,11 +1443,10 @@ async function onOpenDataDir() {
               </div>
             </template>
 
-            <!-- GAME TAB 4: Home Cover -->
+            <!-- GAME TAB 3: Home Cover -->
             <template v-else>
               <header class="pane-head">
                 <h2 class="pane-title">主页封面</h2>
-                <p class="pane-sub">自定义游戏主页背景与官方启动器快捷入口</p>
               </header>
 
               <UiSettingGroup title="主页封面">
@@ -1643,51 +1523,11 @@ async function onOpenDataDir() {
                   </div>
                 </UiSettingRow>
               </UiSettingGroup>
-
-              <UiSettingGroup title="快捷入口">
-                <UiSettingRow
-                  label="官方启动器"
-                  description="唤起游戏对应的官方启动器客户端"
-                >
-                  <UiButton
-                    variant="subtle"
-                    size="sm"
-                    :loading="busy === 'launcher'"
-                    :disabled="Boolean(busy) && busy !== 'launcher'"
-                    @click="onOpenOfficialLauncher(activeGameMeta.id)"
-                  >
-                    打开官方启动器
-                  </UiButton>
-                </UiSettingRow>
-              </UiSettingGroup>
             </template>
           </template>
         </section>
       </div>
     </div>
-
-    <!-- Mandatory FPS Unlock Risk & UAC Confirmation Dialog -->
-    <UiDialog
-      v-model:open="showFpsModal"
-      width="480px"
-      :title="`确认启用${activeGameMeta?.name ?? ''}解锁帧率？`"
-      subtitle="启用前请仔细阅读以下安全与权限说明"
-    >
-      <ul class="fps-risk-list">
-        <li>需要管理员权限（启动时将触发系统 <strong>UAC 提权</strong>）。</li>
-        <li>
-          游戏运行期间将通过无界面后台进程（<span class="mono">Aether.exe genshin --fps-unlock</span>）修改运行中
-          <span class="mono">{{ activeGameMeta?.exeName ?? 'YuanShen.exe' }}</span> 进程内存，存在<strong>理论上的服务条款（ToS）风险</strong>，请自行承担。
-        </li>
-        <li>
-          若游戏版本更新导致特征码不匹配，将自动安全退出且<strong>绝不盲写内存</strong>。
-        </li>
-      </ul>
-      <template #footer>
-        <UiButton variant="subtle" @click="cancelEnableFpsUnlock">取消</UiButton>
-        <UiButton variant="accent" @click="confirmEnableFpsUnlock">我已知晓风险并启用</UiButton>
-      </template>
-    </UiDialog>
 
     <!-- Strict Game Uninstall Confirmation Dialog -->
     <UiDialog
@@ -1838,12 +1678,6 @@ async function onOpenDataDir() {
   text-overflow: ellipsis;
 }
 
-.settings-rail__sub {
-  padding-left: 26px;
-  font-size: var(--ae-text-xs);
-  color: rgba(216, 224, 238, 0.62);
-}
-
 /* Right Open Breathable Pane */
 .settings-pane {
   flex: 1 1 auto;
@@ -1888,12 +1722,6 @@ async function onOpenDataDir() {
   color: var(--ae-text-primary);
   line-height: 1.25;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-}
-
-.pane-sub {
-  margin: 0;
-  font-size: var(--ae-text-sm);
-  color: rgba(216, 224, 238, 0.66);
 }
 
 /* Floating Feedback Toast */
@@ -1947,18 +1775,6 @@ async function onOpenDataDir() {
   width: 92px;
 }
 
-.datadir-path {
-  font-family: var(--ae-font-mono);
-  font-size: var(--ae-text-sm);
-  color: rgba(232, 238, 248, 0.86);
-  word-break: break-all;
-  line-height: 1.45;
-  padding: 8px 10px;
-  border-radius: var(--ae-r-sm);
-  background-color: var(--ae-input-well);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
 /* Game Scope Controls */
 .path-input-row {
   display: flex;
@@ -1993,30 +1809,6 @@ async function onOpenDataDir() {
   user-select: none;
 }
 
-.fps-preset-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.fps-custom-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.fps-custom-input {
-  width: 76px;
-}
-
-.calm-notice {
-  margin: -4px 0 0;
-  font-size: var(--ae-text-xs);
-  line-height: 1.6;
-  color: rgba(216, 224, 238, 0.62);
-  padding: 0 2px;
-}
-
 .mgmt-dir-block {
   display: flex;
   flex-direction: column;
@@ -2026,6 +1818,7 @@ async function onOpenDataDir() {
 }
 
 .mgmt-path-bar {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2041,7 +1834,7 @@ async function onOpenDataDir() {
     background-color var(--ae-dur-fast) var(--ae-ease);
 }
 
-.mgmt-path-bar:hover:not(.is-locked) {
+.mgmt-path-bar:hover:not(.is-locked):not(.is-readonly) {
   border-color: rgba(255, 255, 255, 0.16);
   background-color: var(--ae-input-well-hover);
 }
@@ -2292,21 +2085,17 @@ async function onOpenDataDir() {
   gap: 8px;
 }
 
-/* FPS Risk Modal Copy */
-.fps-risk-list {
-  margin: 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  font-size: var(--ae-text-sm);
-  line-height: 1.6;
-  color: var(--ae-text-secondary);
+/* Inline FPS Risk Warning */
+.fps-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
 }
 
-.fps-risk-list strong {
-  color: var(--ae-text-primary);
-  font-weight: 600;
+.fps-inline-warn {
+  font-size: var(--ae-text-xs);
+  color: var(--ae-danger);
+  white-space: nowrap;
 }
 
 /* About Tab Showcase */
@@ -2351,10 +2140,57 @@ async function onOpenDataDir() {
   margin-top: 2px;
 }
 
-.about-group {
-  width: 100%;
-  max-width: 540px;
-  margin-top: 10px;
-  text-align: left;
+.about-github-link {
+  margin-top: 12px;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--ae-r-pill);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background-color: rgba(255, 255, 255, 0.06);
+  color: rgba(232, 238, 248, 0.88);
+  font-family: var(--ae-font-sans);
+  font-size: var(--ae-text-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--ae-dur-fast) var(--ae-ease),
+    border-color var(--ae-dur-fast) var(--ae-ease),
+    color var(--ae-dur-fast) var(--ae-ease);
+}
+
+.about-github-link:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: var(--ae-text-primary);
+}
+
+.about-github-link:active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.about-github-link__icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.about-github-link__repo {
+  font-size: var(--ae-text-xs);
+  letter-spacing: 0.01em;
+}
+
+.about-github-link__arrow {
+  width: 13px;
+  height: 13px;
+  color: rgba(216, 224, 238, 0.62);
+  flex-shrink: 0;
+  transition: color var(--ae-dur-fast) var(--ae-ease);
+}
+
+.about-github-link:hover .about-github-link__arrow {
+  color: var(--ae-accent-light);
 }
 </style>

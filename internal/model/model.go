@@ -27,23 +27,21 @@ type GameMeta struct {
 
 // GameStatus describes the current local installation and runtime state of a game.
 type GameStatus struct {
-	GameID       string `json:"gameId"`
-	Installed    bool   `json:"installed"`
-	Running      bool   `json:"running"`
-	GameDir      string `json:"gameDir"`
-	ExePath      string `json:"exePath"`
-	LauncherPath string `json:"launcherPath"`
-	Version      string `json:"version"`
-	Error        string `json:"error,omitempty"`
+	GameID    string `json:"gameId"`
+	Installed bool   `json:"installed"`
+	Running   bool   `json:"running"`
+	GameDir   string `json:"gameDir"`
+	ExePath   string `json:"exePath"`
+	Version   string `json:"version"`
+	Error     string `json:"error,omitempty"`
 }
 
 // DetectResult contains the outcome of probing the local machine for a game installation.
 type DetectResult struct {
-	GameID       string `json:"gameId"`
-	Found        bool   `json:"found"`
-	GameDir      string `json:"gameDir"`
-	LauncherPath string `json:"launcherPath"`
-	Source       string `json:"source,omitempty"`
+	GameID  string `json:"gameId"`
+	Found   bool   `json:"found"`
+	GameDir string `json:"gameDir"`
+	Source  string `json:"source,omitempty"`
 }
 
 // LaunchOptions controls how a game executable is started.

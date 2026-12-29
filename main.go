@@ -78,8 +78,7 @@ func main() {
 	}
 
 	state.windowSvc = service.NewWindowService(state.revealCurrentWindow)
-	configSvc := service.NewConfigService(store, registry, dataDir, state.applyTheme)
-	service.SetOnMaterialChanged(configSvc, state.applyMaterial)
+	configSvc := service.NewConfigService(store, registry, dataDir)
 	launcherSvc := service.NewLauncherService(store, registry, state)
 	gachaSvc := service.NewGachaService(store, registry, dataDir)
 	service.SetEndfieldLoginFetcher(gachaSvc, service.NewHypergryphEphemeralLoginFetcher(state.currentMainWindow))
@@ -128,7 +127,7 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
-		state.applyTheme(state.store.Get().Theme)
+		mygo.Theme.SetSource(mygo.ThemeDark)
 		if err := state.setupTray(); err != nil {
 			log.Printf("warning: failed to initialize tray icon: %v", err)
 		}
@@ -188,53 +187,7 @@ func (a *appState) setupTray() error {
 	return nil
 }
 
-func (a *appState) applyTheme(_ string) {
-	// Aether uses a unified Dark Optical Fluent UI; keep the native frame dark
-	// regardless of legacy config values to avoid any white flash.
-	mygo.Theme.SetSource(mygo.ThemeDark)
-
-	mygo.RunOnMain(func() {
-		a.mu.Lock()
-		win := a.win
-		a.mu.Unlock()
-		if win != nil {
-			if hwnd := win.NativeHandle(); hwnd != 0 {
-				_ = win32.SetWindowDarkFrame(hwnd, true)
-			}
-		}
-	})
-}
-
 const solidWindowBg = "#0c1018"
-
-func materialToVibrancy(material string) mygo.Vibrancy {
-	switch material {
-	case config.MaterialAcrylic:
-		return mygo.VibrancyAcrylic
-	case config.MaterialSolid:
-		return mygo.VibrancyNone
-	default:
-		return mygo.VibrancyMica
-	}
-}
-
-func (a *appState) applyMaterial(material string) {
-	vibrancy := materialToVibrancy(material)
-	mygo.RunOnMain(func() {
-		a.mu.Lock()
-		win := a.win
-		a.mu.Unlock()
-		if win == nil {
-			return
-		}
-		win.SetVibrancy(vibrancy)
-		if material == config.MaterialSolid {
-			win.SetBackgroundColor(solidWindowBg)
-		} else {
-			win.SetBackgroundColor("transparent")
-		}
-	})
-}
 
 func (a *appState) MinimizeToTray() {
 	mygo.RunOnMain(func() {
@@ -266,7 +219,6 @@ func (a *appState) ShowMainWindow() {
 			return
 		}
 
-		cfg := a.store.Get()
 		opts := mygo.WindowOptions{
 			Title:             "Aether",
 			URL:               "/",
@@ -282,17 +234,7 @@ func (a *appState) ShowMainWindow() {
 			TitleBarStyle:     mygo.TitleBarHidden,
 			TitleBarHeight:    44,
 			HideWindowButtons: true,
-		}
-		switch cfg.Window.Material {
-		case config.MaterialAcrylic:
-			opts.Transparent = true
-			opts.Vibrancy = mygo.VibrancyAcrylic
-		case config.MaterialSolid:
-			opts.Transparent = false
-			opts.BackgroundColor = solidWindowBg
-		default:
-			opts.Transparent = true
-			opts.Vibrancy = mygo.VibrancyMica
+			BackgroundColor:   solidWindowBg,
 		}
 		win = mygo.NewWindow(opts)
 

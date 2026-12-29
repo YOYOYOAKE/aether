@@ -97,9 +97,6 @@ func (s *LauncherService) LaunchGame(opts model.LaunchOptions) (string, error) {
 	if gameCfg.GameDir == "" {
 		if det := g.Detect(); det.Found {
 			gameCfg.GameDir = det.GameDir
-			if gameCfg.LauncherPath == "" {
-				gameCfg.LauncherPath = det.LauncherPath
-			}
 			_, _ = s.store.Update(func(c *config.Config) {
 				if c.Games == nil {
 					c.Games = make(map[string]config.GameConfig)
@@ -334,16 +331,6 @@ func (s *LauncherService) applyPostLaunchLifecycle(winCfg config.WindowConfig, p
 			}
 		}()
 	}
-}
-
-// OpenOfficialLauncher opens the official launcher executable for gameID.
-func (s *LauncherService) OpenOfficialLauncher(gameID string) error {
-	g, err := s.lookupGame(gameID)
-	if err != nil {
-		return err
-	}
-	cfg := s.store.Get()
-	return g.OpenOfficialLauncher(cfg.Game(gameID))
 }
 
 // OpenGameDir opens the configured game installation directory in Windows Explorer.

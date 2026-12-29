@@ -16,31 +16,20 @@ import (
 
 // ConfigService exposes configuration, game metadata, and native file/directory pickers.
 type ConfigService struct {
-	store             *config.Store
-	registry          *games.Registry
-	dataDir           string
-	onThemeChanged    func(theme string)
-	onMaterialChanged func(material string)
-}
-
-// SetOnMaterialChanged registers a callback invoked when window.material changes during SaveConfig.
-// It is a package-level helper so it is not exposed as an IPC method by mygo.BindAs.
-func SetOnMaterialChanged(s *ConfigService, fn func(material string)) {
-	if s != nil {
-		s.onMaterialChanged = fn
-	}
+	store    *config.Store
+	registry *games.Registry
+	dataDir  string
 }
 
 // NewConfigService creates a ConfigService backed by store and registry.
-func NewConfigService(store *config.Store, registry *games.Registry, dataDir string, onThemeChanged func(theme string)) *ConfigService {
+func NewConfigService(store *config.Store, registry *games.Registry, dataDir string) *ConfigService {
 	if dataDir == "" {
 		dataDir = config.DataDir()
 	}
 	return &ConfigService{
-		store:          store,
-		registry:       registry,
-		dataDir:        dataDir,
-		onThemeChanged: onThemeChanged,
+		store:    store,
+		registry: registry,
+		dataDir:  dataDir,
 	}
 }
 
@@ -49,21 +38,14 @@ func (s *ConfigService) GetConfig() config.Config {
 	return s.store.Get()
 }
 
-// SaveConfig normalizes and atomically persists cfg, updating the window theme/frame if changed.
+// SaveConfig normalizes and atomically persists cfg.
 func (s *ConfigService) SaveConfig(cfg config.Config) (config.Config, error) {
 	prev := s.store.Get()
 	cfg.Normalize()
 	if err := s.store.Save(cfg); err != nil {
 		return prev, err
 	}
-	saved := s.store.Get()
-	if saved.Theme != prev.Theme && s.onThemeChanged != nil {
-		s.onThemeChanged(saved.Theme)
-	}
-	if saved.Window.Material != prev.Window.Material && s.onMaterialChanged != nil {
-		s.onMaterialChanged(saved.Window.Material)
-	}
-	return saved, nil
+	return s.store.Get(), nil
 }
 
 // ListGames returns metadata for all registered games sorted by display order.
@@ -82,6 +64,11 @@ func (s *ConfigService) GetDataDir() string {
 // OpenDataDir opens the portable data directory in Windows Explorer.
 func (s *ConfigService) OpenDataDir() error {
 	return win32.OpenInExplorer(s.dataDir)
+}
+
+// OpenExternalURL opens an http(s) URL in the system default browser.
+func (s *ConfigService) OpenExternalURL(rawURL string) error {
+	return win32.OpenExternalURL(rawURL)
 }
 
 // PickDirectory opens a native directory selection dialog.

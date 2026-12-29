@@ -175,16 +175,6 @@ func (s *UpdaterService) UpdateGame(ctx context.Context, gameID string, ch *mygo
 
 // VerifyAndRepair verifies game files and repairs missing or corrupted files for gameID.
 func (s *UpdaterService) VerifyAndRepair(ctx context.Context, gameID string, ch *mygo.Channel[model.TaskProgress]) error {
-	return s.verifyWithRepairFlag(ctx, gameID, ch, true)
-}
-
-// VerifyIntegrity performs a strictly read-only integrity check of game files for gameID
-// without downloading or modifying any files.
-func (s *UpdaterService) VerifyIntegrity(ctx context.Context, gameID string, ch *mygo.Channel[model.TaskProgress]) error {
-	return s.verifyWithRepairFlag(ctx, gameID, ch, false)
-}
-
-func (s *UpdaterService) verifyWithRepairFlag(ctx context.Context, gameID string, ch *mygo.Channel[model.TaskProgress], repair bool) error {
 	var progress func(model.TaskProgress)
 	if ch != nil {
 		progress = func(p model.TaskProgress) {
@@ -205,7 +195,7 @@ func (s *UpdaterService) verifyWithRepairFlag(ctx context.Context, gameID string
 			return err
 		}
 		defer cleanup()
-		return g.VerifyAndRepair(taskCtx, gameDir, cacheDir, s.buildDownloadOptions(), repair, progress)
+		return g.VerifyAndRepair(taskCtx, gameDir, cacheDir, s.buildDownloadOptions(), true, progress)
 
 	case endfield.GameID:
 		g := s.lookupEndfield()
@@ -218,13 +208,10 @@ func (s *UpdaterService) verifyWithRepairFlag(ctx context.Context, gameID string
 			return err
 		}
 		defer cleanup()
-		return g.VerifyAndRepair(taskCtx, gameDir, cacheDir, s.buildDownloadOptions(), repair, progress)
+		return g.VerifyAndRepair(taskCtx, gameDir, cacheDir, s.buildDownloadOptions(), true, progress)
 
 	default:
-		if repair {
-			return fmt.Errorf("未知游戏 %q 或暂不支持校验修复", gameID)
-		}
-		return fmt.Errorf("未知游戏 %q 或暂不支持完整性检查", gameID)
+		return fmt.Errorf("未知游戏 %q 或暂不支持校验修复", gameID)
 	}
 }
 

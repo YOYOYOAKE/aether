@@ -197,8 +197,6 @@ func BuildArgsWithConfig(_ config.GameConfig, opts model.LaunchOptions) []string
 
 // Detect probes HoYoPlay/miHoYo CN registry keys and common install paths for Genshin Impact (CN official).
 func (g *Game) Detect() model.DetectResult {
-	var launcherPath string
-
 	// 1. HoYoPlay CN registry (HKCU\SOFTWARE\miHoYo\HYP\1_1\hk4e_cn)
 	if hypDir, ok := win32.ReadRegistryStringAny(
 		[]registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE},
@@ -206,9 +204,8 @@ func (g *Game) Detect() model.DetectResult {
 		"GameInstallPath",
 	); ok {
 		dir := filepath.Clean(hypDir)
-		launcherPath = findLauncherFromHYP()
 		if ValidateDir(dir) {
-			return makeDetectResult(dir, launcherPath, "registry:hoyoplay-cn")
+			return makeDetectResult(dir, "registry:hoyoplay-cn")
 		}
 	}
 
@@ -223,11 +220,6 @@ func (g *Game) Detect() model.DetectResult {
 		"InstallPath",
 	); ok {
 		clean := filepath.Clean(installPath)
-		if launcherPath == "" {
-			if cand := filepath.Join(clean, "launcher.exe"); model.IsRegularFile(cand) {
-				launcherPath = cand
-			}
-		}
 		candidates := []string{
 			clean,
 			filepath.Join(clean, "Genshin Impact Game"),
@@ -235,13 +227,9 @@ func (g *Game) Detect() model.DetectResult {
 		}
 		for _, c := range candidates {
 			if ValidateDir(c) {
-				return makeDetectResult(c, launcherPath, "registry:mihoyo-cn")
+				return makeDetectResult(c, "registry:mihoyo-cn")
 			}
 		}
-	}
-
-	if launcherPath == "" {
-		launcherPath = findLauncherFromHYP()
 	}
 
 	// 3. Common CN install path probes across drives.
@@ -257,78 +245,36 @@ func (g *Game) Detect() model.DetectResult {
 		for _, rel := range relPaths {
 			cand := filepath.Join(drive, rel)
 			if ValidateDir(cand) {
-				if launcherPath == "" {
-					if l := findNearbyLauncher(cand); l != "" {
-						launcherPath = l
-					}
-				}
-				return makeDetectResult(cand, launcherPath, "probe:common-path")
+				return makeDetectResult(cand, "probe:common-path")
 			}
 		}
 	}
 
 	return model.DetectResult{
-		GameID:       GameID,
-		Found:        false,
-		LauncherPath: launcherPath,
+		GameID: GameID,
+		Found:  false,
 	}
 }
 
-func makeDetectResult(dir, launcherPath, source string) model.DetectResult {
-	res := model.DetectResult{
-		GameID:       GameID,
-		Found:        true,
-		GameDir:      dir,
-		LauncherPath: launcherPath,
-		Source:       source,
+func makeDetectResult(dir, source string) model.DetectResult {
+	return model.DetectResult{
+		GameID:  GameID,
+		Found:   true,
+		GameDir: dir,
+		Source:  source,
 	}
-	if res.LauncherPath == "" {
-		res.LauncherPath = findNearbyLauncher(dir)
-	}
-	return res
-}
-
-func findLauncherFromHYP() string {
-	if hypRoot, ok := win32.ReadRegistryStringAny(
-		[]registry.Key{registry.CURRENT_USER, registry.LOCAL_MACHINE},
-		[]string{`SOFTWARE\miHoYo\HYP\1_1`},
-		"InstallPath",
-	); ok {
-		cand := filepath.Join(filepath.Clean(hypRoot), "launcher.exe")
-		if model.IsRegularFile(cand) {
-			return cand
-		}
-	}
-	return ""
-}
-
-func findNearbyLauncher(gameDir string) string {
-	candidates := []string{
-		filepath.Join(filepath.Dir(gameDir), "launcher.exe"),
-		filepath.Join(filepath.Dir(filepath.Dir(gameDir)), "launcher.exe"),
-	}
-	for _, c := range candidates {
-		if model.IsRegularFile(c) {
-			return c
-		}
-	}
-	return ""
 }
 
 // Status returns the current local status of Genshin Impact (CN official).
 func (g *Game) Status(cfg config.GameConfig) model.GameStatus {
 	st := model.GameStatus{
-		GameID:       GameID,
-		GameDir:      cfg.GameDir,
-		LauncherPath: cfg.LauncherPath,
+		GameID:  GameID,
+		GameDir: cfg.GameDir,
 	}
 
 	if !ValidateDir(st.GameDir) {
 		if det := g.Detect(); det.Found {
 			st.GameDir = det.GameDir
-			if st.LauncherPath == "" {
-				st.LauncherPath = det.LauncherPath
-			}
 		}
 	}
 
@@ -337,9 +283,6 @@ func (g *Game) Status(cfg config.GameConfig) model.GameStatus {
 		st.ExePath = filepath.Join(st.GameDir, ExeName)
 		if ini, err := ReadConfigINI(st.GameDir); err == nil {
 			st.Version = ini.GameVersion
-		}
-		if st.LauncherPath == "" {
-			st.LauncherPath = findNearbyLauncher(st.GameDir)
 		}
 	}
 
@@ -361,18 +304,4 @@ func (g *Game) Launch(cfg config.GameConfig, opts model.LaunchOptions) (int, err
 	args := BuildArgsWithConfig(cfg, opts)
 	pid, err := win32.LaunchProcess(exePath, args, cfg.GameDir, opts.RunAsAdmin)
 	return int(pid), err
-}
-
-// OpenOfficialLauncher launches the official HoYoPlay/miHoYo launcher as a fallback.
-func (g *Game) OpenOfficialLauncher(cfg config.GameConfig) error {
-	launcherPath := cfg.LauncherPath
-	if launcherPath == "" || !model.IsRegularFile(launcherPath) {
-		det := g.Detect()
-		if det.LauncherPath == "" {
-			return fmt.Errorf("official Genshin Impact launcher not found")
-		}
-		launcherPath = det.LauncherPath
-	}
-	_, err := win32.LaunchProcess(launcherPath, nil, filepath.Dir(launcherPath), cfg.RunAsAdmin)
-	return err
 }

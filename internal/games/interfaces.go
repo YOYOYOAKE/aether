@@ -15,7 +15,6 @@ type Game interface {
 	Detect() model.DetectResult
 	Status(cfg config.GameConfig) model.GameStatus
 	Launch(cfg config.GameConfig, opts model.LaunchOptions) (int, error)
-	OpenOfficialLauncher(cfg config.GameConfig) error
 	RegisterLaunchFlags(fs *flag.FlagSet, extra map[string]any)
 }
 

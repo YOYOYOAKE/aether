@@ -17,28 +17,19 @@ const (
 	GameGenshin  = "genshin"
 	GameEndfield = "endfield"
 
-	ThemeSystem = "system"
-	ThemeLight  = "light"
-	ThemeDark   = "dark"
-
 	CloseActionQuit = "quit"
 	CloseActionTray = "tray"
 
 	AfterLaunchQuit = "quit"
 	AfterLaunchTray = "tray"
 	AfterLaunchNone = "none"
-
-	MaterialMica    = "mica"
-	MaterialAcrylic = "acrylic"
-	MaterialSolid   = "solid"
 )
 
-// WindowConfig holds window close, material, and post-launch lifecycle settings.
+// WindowConfig holds window close and post-launch lifecycle settings.
 type WindowConfig struct {
 	CloseAction         string `json:"closeAction"`
 	AfterLaunch         string `json:"afterLaunch"`
 	ReopenAfterGameExit bool   `json:"reopenAfterGameExit"`
-	Material            string `json:"material"`
 }
 
 // DownloadConfig holds download concurrency and throttling settings.
@@ -49,21 +40,19 @@ type DownloadConfig struct {
 
 // GameConfig holds per-game launcher and display settings.
 type GameConfig struct {
-	GameDir      string         `json:"gameDir"`
-	LauncherPath string         `json:"launcherPath"`
-	RunAsAdmin   bool           `json:"runAsAdmin"`
-	Borderless   bool           `json:"borderless"`
-	Width        int            `json:"width"`
-	Height       int            `json:"height"`
-	ExtraArgs    string         `json:"extraArgs"`
-	Extra        map[string]any `json:"extra,omitempty"`
+	GameDir    string         `json:"gameDir"`
+	RunAsAdmin bool           `json:"runAsAdmin"`
+	Borderless bool           `json:"borderless"`
+	Width      int            `json:"width"`
+	Height     int            `json:"height"`
+	ExtraArgs  string         `json:"extraArgs"`
+	Extra      map[string]any `json:"extra,omitempty"`
 }
 
 // Config represents the persisted Aether configuration.
 type Config struct {
 	SchemaVersion int                   `json:"schemaVersion"`
 	LastGame      string                `json:"lastGame"`
-	Theme         string                `json:"theme"`
 	Window        WindowConfig          `json:"window"`
 	Download      DownloadConfig        `json:"download"`
 	Games         map[string]GameConfig `json:"games"`
@@ -74,12 +63,10 @@ func Default() Config {
 	return Config{
 		SchemaVersion: CurrentSchemaVersion,
 		LastGame:      GameGenshin,
-		Theme:         ThemeDark,
 		Window: WindowConfig{
 			CloseAction:         CloseActionQuit,
 			AfterLaunch:         AfterLaunchTray,
 			ReopenAfterGameExit: true,
-			Material:            MaterialMica,
 		},
 		Download: DownloadConfig{
 			MaxConcurrency: 4,
@@ -129,11 +116,6 @@ func (c *Config) Normalize() {
 	if c.LastGame == "" {
 		c.LastGame = GameGenshin
 	}
-	switch c.Theme {
-	case ThemeSystem, ThemeLight, ThemeDark:
-	default:
-		c.Theme = ThemeDark
-	}
 	switch c.Window.CloseAction {
 	case CloseActionQuit, CloseActionTray:
 	default:
@@ -147,11 +129,6 @@ func (c *Config) Normalize() {
 	// Mutual exclusion: exiting the process after launch cannot reopen the window on game exit.
 	if c.Window.AfterLaunch == AfterLaunchQuit {
 		c.Window.ReopenAfterGameExit = false
-	}
-	switch c.Window.Material {
-	case MaterialMica, MaterialAcrylic, MaterialSolid:
-	default:
-		c.Window.Material = MaterialMica
 	}
 	if c.Download.MaxConcurrency <= 0 {
 		c.Download.MaxConcurrency = 4

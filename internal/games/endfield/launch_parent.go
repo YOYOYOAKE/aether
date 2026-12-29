@@ -278,10 +278,7 @@ func (g *Game) LaunchWithSignedParent(ctx context.Context, cfg config.GameConfig
 		return fmt.Errorf("invalid Endfield game directory: %q (missing %s)", cfg.GameDir, ExeName)
 	}
 
-	launcherPath := cfg.LauncherPath
-	if launcherPath == "" {
-		launcherPath = findNearbyLauncher(cfg.GameDir)
-	}
+	launcherPath := findNearbyLauncher(cfg.GameDir)
 
 	gamesExe, tempDirToCleanup, err := FindSignedGamesExe(cfg.GameDir, launcherPath)
 	if err != nil {

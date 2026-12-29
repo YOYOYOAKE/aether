@@ -20,8 +20,6 @@ import {
 } from './mygo'
 
 export type GameId = string
-export type ThemeMode = 'system' | 'light' | 'dark'
-export type WindowMaterial = 'mica' | 'acrylic' | 'solid'
 export type CloseAction = 'quit' | 'tray'
 export type AfterLaunchAction = 'quit' | 'tray' | 'none'
 export type GachaCredentialMode = 'webcache' | 'memory_input'
@@ -47,7 +45,6 @@ export interface WindowConfig {
   closeAction: CloseAction
   afterLaunch: AfterLaunchAction
   reopenAfterGameExit: boolean
-  material: WindowMaterial
 }
 
 export interface DownloadConfig {
@@ -63,7 +60,6 @@ export interface FPSUnlockConfig {
 
 export interface GameConfig {
   gameDir: string
-  launcherPath: string
   runAsAdmin: boolean
   borderless: boolean
   width: number
@@ -75,7 +71,6 @@ export interface GameConfig {
 export interface Config {
   schemaVersion: number
   lastGame: string
-  theme: ThemeMode
   window: WindowConfig
   download: DownloadConfig
   games: Record<string, GameConfig>
@@ -87,7 +82,6 @@ export interface GameStatus {
   running: boolean
   gameDir: string
   exePath: string
-  launcherPath: string
   version: string
   error?: string
 }
@@ -96,7 +90,6 @@ export interface DetectResult {
   game: GameId
   found: boolean
   gameDir: string
-  launcherPath: string
   source?: string
 }
 
@@ -203,6 +196,7 @@ export interface ConfigService {
   listGames(): Promise<GameMeta[]>
   getDataDir(): Promise<string>
   openDataDir(): Promise<void>
+  openExternalURL(url: string): Promise<void>
   pickDirectory(title: string): Promise<string>
   pickFile(title: string, filterExt?: string): Promise<string>
 }
@@ -211,7 +205,6 @@ export interface LauncherService {
   getStatus(game: GameId): Promise<GameStatus>
   detectGame(game: GameId): Promise<DetectResult>
   launchGame(opts: LaunchOptions): Promise<string>
-  openOfficialLauncher(game: GameId): Promise<void>
   openGameDir(gameId: string): Promise<void>
   getGameDirSize(gameId: string): Promise<number>
   inspectUninstall(gameId: string): Promise<UninstallInfo>
@@ -234,7 +227,6 @@ export interface UpdaterService {
   checkUpdate(game: GameId): Promise<VersionInfo>
   updateGame(game: GameId, onProgress?: (p: TaskProgress) => void): Promise<void>
   verifyAndRepair(game: GameId, onProgress?: (p: TaskProgress) => void): Promise<void>
-  verifyIntegrity(gameId: string, onProgress?: (p: TaskProgress) => void): Promise<void>
   cancelTask(game: GameId): Promise<void>
 }
 
@@ -288,7 +280,6 @@ export function createDefaultGameConfig(gameId?: string): GameConfig {
   if (gameId === 'genshin') {
     return {
       gameDir: '',
-      launcherPath: '',
       runAsAdmin: false,
       borderless: false,
       width: 0,
@@ -306,7 +297,6 @@ export function createDefaultGameConfig(gameId?: string): GameConfig {
   if (gameId === 'endfield') {
     return {
       gameDir: '',
-      launcherPath: '',
       runAsAdmin: false,
       borderless: false,
       width: 0,
@@ -319,7 +309,6 @@ export function createDefaultGameConfig(gameId?: string): GameConfig {
   }
   return {
     gameDir: '',
-    launcherPath: '',
     runAsAdmin: false,
     borderless: false,
     width: 0,
@@ -333,12 +322,10 @@ export function createDefaultConfig(): Config {
   return {
     schemaVersion: 1,
     lastGame: 'genshin',
-    theme: 'system',
     window: {
       closeAction: 'quit',
       afterLaunch: 'tray',
       reopenAfterGameExit: true,
-      material: 'mica',
     },
     download: {
       maxConcurrency: 4,
@@ -362,11 +349,6 @@ export function getFPSUnlockConfig(cfg?: GameConfig): FPSUnlockConfig {
 
 export function getRenderMode(cfg?: GameConfig): string {
   return cfg?.extra?.renderMode === 'dx11' ? 'dx11' : 'vulkan'
-}
-
-function normalizeMaterial(raw?: string): WindowMaterial {
-  if (raw === 'acrylic' || raw === 'solid') return raw
-  return 'mica'
 }
 
 function normalizeBackground(raw: GoBackgroundInfo | null | undefined, gameId: string): BackgroundInfo {
@@ -478,20 +460,16 @@ function sleep(ms: number): Promise<void> {
 }
 
 function normalizeConfig(raw: GoConfig): Config {
-  const theme: ThemeMode =
-    raw.theme === 'light' || raw.theme === 'dark' ? raw.theme : 'system'
   const closeAction: CloseAction =
     raw.window?.closeAction === 'tray' ? 'tray' : 'quit'
   const afterLaunch: AfterLaunchAction =
     raw.window?.afterLaunch === 'quit' || raw.window?.afterLaunch === 'none'
       ? raw.window.afterLaunch
       : 'tray'
-  const material = normalizeMaterial(raw.window?.material)
   const games: Record<string, GameConfig> = {}
   for (const [id, g] of Object.entries(raw.games ?? {})) {
     games[id] = {
       gameDir: g.gameDir ?? '',
-      launcherPath: g.launcherPath ?? '',
       runAsAdmin: Boolean(g.runAsAdmin),
       borderless: Boolean(g.borderless),
       width: Number(g.width) > 0 ? Number(g.width) : 0,
@@ -503,12 +481,10 @@ function normalizeConfig(raw: GoConfig): Config {
   return {
     schemaVersion: raw.schemaVersion || 1,
     lastGame: raw.lastGame || 'genshin',
-    theme,
     window: {
       closeAction,
       afterLaunch,
       reopenAfterGameExit: afterLaunch === 'quit' ? false : Boolean(raw.window?.reopenAfterGameExit),
-      material,
     },
     download: {
       maxConcurrency: raw.download?.maxConcurrency || 4,
@@ -523,7 +499,6 @@ function toGoConfig(cfg: Config): GoConfig {
   for (const [id, g] of Object.entries(cfg.games ?? {})) {
     games[id] = {
       gameDir: g.gameDir,
-      launcherPath: g.launcherPath,
       runAsAdmin: g.runAsAdmin,
       borderless: g.borderless,
       width: g.width,
@@ -535,13 +510,11 @@ function toGoConfig(cfg: Config): GoConfig {
   return {
     schemaVersion: cfg.schemaVersion,
     lastGame: cfg.lastGame,
-    theme: cfg.theme,
     window: {
       closeAction: cfg.window.closeAction,
       afterLaunch: cfg.window.afterLaunch,
       reopenAfterGameExit:
         cfg.window.afterLaunch === 'quit' ? false : cfg.window.reopenAfterGameExit,
-      material: normalizeMaterial(cfg.window.material),
     },
     download: {
       maxConcurrency: cfg.download.maxConcurrency,
@@ -603,6 +576,9 @@ function createMyGoAPI(): AetherAPI {
       async openDataDir() {
         await GoConfigService.openDataDir()
       },
+      async openExternalURL(url) {
+        await GoConfigService.openExternalURL(url)
+      },
       async pickDirectory(title) {
         return await GoConfigService.pickDirectory(title)
       },
@@ -619,7 +595,6 @@ function createMyGoAPI(): AetherAPI {
           running: s.running,
           gameDir: s.gameDir,
           exePath: s.exePath,
-          launcherPath: s.launcherPath,
           version: s.version,
           error: s.error,
         }
@@ -630,7 +605,6 @@ function createMyGoAPI(): AetherAPI {
           game: d.gameId,
           found: d.found,
           gameDir: d.gameDir,
-          launcherPath: d.launcherPath,
           source: d.source,
         }
       },
@@ -662,9 +636,6 @@ function createMyGoAPI(): AetherAPI {
           extraArgs: opts.extraArgs,
           extra: Object.keys(extra).length > 0 ? extra : undefined,
         })
-      },
-      async openOfficialLauncher(game) {
-        await GoLauncherService.openOfficialLauncher(game)
       },
       async openGameDir(gameId) {
         await GoLauncherService.openGameDir(gameId)
@@ -731,10 +702,6 @@ function createMyGoAPI(): AetherAPI {
         const ch = new Channel<GoTaskProgress>(onProgress)
         await GoUpdaterService.verifyAndRepair(game, ch)
       },
-      async verifyIntegrity(gameId, onProgress) {
-        const ch = new Channel<GoTaskProgress>(onProgress)
-        await GoUpdaterService.verifyIntegrity(gameId, ch)
-      },
       async cancelTask(game) {
         await GoUpdaterService.cancelTask(game)
       },
@@ -767,10 +734,7 @@ function normalizePreviewConfig(cfg: Config): Config {
       closeAction: 'quit',
       afterLaunch: 'tray',
       reopenAfterGameExit: true,
-      material: 'mica',
     }
-  } else {
-    next.window.material = normalizeMaterial(next.window.material)
   }
   if (next.window.afterLaunch === 'quit') {
     next.window.reopenAfterGameExit = false
@@ -871,6 +835,9 @@ function createPreviewAPI(): AetherAPI {
       async openDataDir() {
         // Preview no-op
       },
+      async openExternalURL(url) {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      },
       async pickDirectory(_title) {
         return ''
       },
@@ -889,7 +856,6 @@ function createPreviewAPI(): AetherAPI {
           running: false,
           gameDir: cfg.gameDir,
           exePath: cfg.gameDir ? `${cfg.gameDir}\\${exe}` : '',
-          launcherPath: cfg.launcherPath,
           version: cfg.gameDir ? (game === 'genshin' ? '7.3.0' : '1.0.0') : '',
         }
       },
@@ -899,7 +865,6 @@ function createPreviewAPI(): AetherAPI {
             game,
             found: true,
             gameDir: 'C:\\Program Files\\miHoYo Launcher\\games\\Genshin Impact game',
-            launcherPath: 'C:\\Program Files\\miHoYo Launcher\\launcher.exe',
             source: 'preview',
           }
         }
@@ -907,15 +872,11 @@ function createPreviewAPI(): AetherAPI {
           game,
           found: true,
           gameDir: 'C:\\Program Files\\Hypergryph Launcher\\games\\Endfield',
-          launcherPath: 'C:\\Program Files\\Hypergryph Launcher\\launcher.exe',
           source: 'preview',
         }
       },
       async launchGame(_opts) {
         throw new Error('当前为浏览器预览模式，请在桌面端运行以启动游戏。')
-      },
-      async openOfficialLauncher(_game) {
-        throw new Error('当前为浏览器预览模式，无法唤起本地启动器。')
       },
       async openGameDir(_gameId) {
         // Preview no-op
@@ -1059,9 +1020,6 @@ function createPreviewAPI(): AetherAPI {
       },
       async verifyAndRepair(game, onProgress) {
         await simulateTask(game, 'verifying', onProgress)
-      },
-      async verifyIntegrity(gameId, onProgress) {
-        await simulateTask(gameId, 'verifying', onProgress)
       },
       async cancelTask(game) {
         cancelled.add(game)

@@ -134,7 +134,6 @@ async function onLocateGame() {
           [id]: {
             ...current,
             gameDir: res.gameDir || current.gameDir,
-            launcherPath: res.launcherPath || current.launcherPath,
           },
         },
       }
@@ -209,20 +208,6 @@ async function onPrimaryAction() {
     return
   }
   await onLaunchGame()
-}
-
-async function onOpenOfficialLauncher() {
-  const id = gameId.value
-  setBusy(id, 'launcher')
-  setFeedback(null)
-  try {
-    await api.launcher.openOfficialLauncher(id)
-    setFeedback({ type: 'ok', text: '已唤起官方启动器。' })
-  } catch (err) {
-    setFeedback({ type: 'err', text: err instanceof Error ? err.message : String(err) })
-  } finally {
-    setBusy(id, '')
-  }
 }
 
 async function startUpdate(targetId = gameId.value) {
@@ -369,9 +354,6 @@ onUnmounted(() => {
 
             <div v-if="taskProgress.error" class="task-panel__error">
               <span class="task-panel__error-text selectable">{{ taskProgress.error }}</span>
-              <UiButton variant="subtle" size="sm" @click="onOpenOfficialLauncher">
-                打开官方启动器
-              </UiButton>
             </div>
           </UiPanel>
         </Transition>

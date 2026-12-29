@@ -29,7 +29,6 @@ func (m *mockGame) ID() string                                          { return
 func (m *mockGame) Meta() model.GameMeta                                { return m.meta }
 func (m *mockGame) Detect() model.DetectResult                          { return m.detectRes }
 func (m *mockGame) Status(cfg config.GameConfig) model.GameStatus       { return m.status }
-func (m *mockGame) OpenOfficialLauncher(cfg config.GameConfig) error    { return nil }
 func (m *mockGame) RegisterLaunchFlags(fs *flag.FlagSet, _ map[string]any) {}
 func (m *mockGame) Launch(cfg config.GameConfig, opts model.LaunchOptions) (int, error) {
 	m.launchCalls++

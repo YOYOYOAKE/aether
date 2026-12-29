@@ -263,7 +263,7 @@ func (g *Game) Detect() model.DetectResult {
 		for _, rel := range relPaths {
 			cand := filepath.Join(drive, rel)
 			if ValidateDir(cand) {
-				return makeDetectResult(cand, findNearbyLauncher(cand), "probe:common-path")
+				return makeDetectResult(cand, "probe:common-path")
 			}
 		}
 	}
@@ -280,27 +280,21 @@ func probeBaseDir(base, source string) (model.DetectResult, bool) {
 		filepath.Join(base, "Endfield Game"),
 		filepath.Join(base, "games", "Endfield Game"),
 	}
-	launcher := findLauncherInDir(base)
 	for _, c := range candidates {
 		if ValidateDir(c) {
-			return makeDetectResult(c, launcher, source), true
+			return makeDetectResult(c, source), true
 		}
 	}
 	return model.DetectResult{}, false
 }
 
-func makeDetectResult(dir, launcherPath, source string) model.DetectResult {
-	res := model.DetectResult{
-		GameID:       GameID,
-		Found:        true,
-		GameDir:      dir,
-		LauncherPath: launcherPath,
-		Source:       source,
+func makeDetectResult(dir, source string) model.DetectResult {
+	return model.DetectResult{
+		GameID:  GameID,
+		Found:   true,
+		GameDir: dir,
+		Source:  source,
 	}
-	if res.LauncherPath == "" {
-		res.LauncherPath = findNearbyLauncher(dir)
-	}
-	return res
 }
 
 func findLauncherInDir(dir string) string {
@@ -329,17 +323,13 @@ func findNearbyLauncher(gameDir string) string {
 // Status returns the current local status of Arknights: Endfield (CN official).
 func (g *Game) Status(cfg config.GameConfig) model.GameStatus {
 	st := model.GameStatus{
-		GameID:       GameID,
-		GameDir:      cfg.GameDir,
-		LauncherPath: cfg.LauncherPath,
+		GameID:  GameID,
+		GameDir: cfg.GameDir,
 	}
 
 	if !ValidateDir(st.GameDir) {
 		if det := g.Detect(); det.Found {
 			st.GameDir = det.GameDir
-			if st.LauncherPath == "" {
-				st.LauncherPath = det.LauncherPath
-			}
 		}
 	}
 
@@ -347,9 +337,6 @@ func (g *Game) Status(cfg config.GameConfig) model.GameStatus {
 		st.Installed = true
 		st.ExePath = filepath.Join(st.GameDir, ExeName)
 		st.Version = ReadLocalVersion(st.GameDir)
-		if st.LauncherPath == "" {
-			st.LauncherPath = findNearbyLauncher(st.GameDir)
-		}
 	}
 
 	if running, _, err := win32.IsProcessRunning(ExeName); err == nil {
@@ -370,18 +357,4 @@ func (g *Game) Launch(cfg config.GameConfig, opts model.LaunchOptions) (int, err
 	args := BuildArgsWithConfig(cfg, opts)
 	pid, err := win32.LaunchProcess(exePath, args, cfg.GameDir, opts.RunAsAdmin)
 	return int(pid), err
-}
-
-// OpenOfficialLauncher launches the official Hypergryph launcher as a fallback.
-func (g *Game) OpenOfficialLauncher(cfg config.GameConfig) error {
-	launcherPath := cfg.LauncherPath
-	if launcherPath == "" || !model.IsRegularFile(launcherPath) {
-		det := g.Detect()
-		if det.LauncherPath == "" {
-			return fmt.Errorf("official Hypergryph launcher not found")
-		}
-		launcherPath = det.LauncherPath
-	}
-	_, err := win32.LaunchProcess(launcherPath, nil, filepath.Dir(launcherPath), cfg.RunAsAdmin)
-	return err
 }

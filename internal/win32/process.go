@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -274,5 +275,33 @@ func OpenInExplorer(path string) error {
 		time.Sleep(100 * time.Millisecond)
 		_ = cmd.Process.Release()
 	}()
+	return nil
+}
+
+// OpenExternalURL opens an http(s) URL in the system default browser.
+func OpenExternalURL(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return fmt.Errorf("invalid external URL: %q", rawURL)
+	}
+	verbPtr, err := windows.UTF16PtrFromString("open")
+	if err != nil {
+		return err
+	}
+	filePtr, err := windows.UTF16PtrFromString(parsed.String())
+	if err != nil {
+		return err
+	}
+	sei := shellExecuteInfo{
+		lpVerb: verbPtr,
+		lpFile: filePtr,
+		nShow:  windows.SW_SHOWNORMAL,
+	}
+	sei.cbSize = uint32(unsafe.Sizeof(sei))
+	r, _, callErr := procShellExecuteExW.Call(uintptr(unsafe.Pointer(&sei)))
+	if r == 0 {
+		return fmt.Errorf("open URL %s: %w", parsed.String(), callErr)
+	}
 	return nil
 }

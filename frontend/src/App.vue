@@ -7,7 +7,6 @@ import {
   type BackgroundInfo,
   type Config,
   type GameMeta,
-  type WindowMaterial,
 } from './api'
 import GachaView from './components/GachaView.vue'
 import GameView from './components/GameView.vue'
@@ -50,20 +49,11 @@ const activeGameMeta = computed<GameMeta | null>(
   () => games.value.find((g) => g.id === activeGameId.value) ?? games.value[0] ?? null,
 )
 
-const activeMaterial = computed<WindowMaterial>(() => config.value.window?.material ?? 'mica')
-
 const activeBackground = computed<BackgroundInfo | undefined>(
   () => backgrounds.value[activeGameId.value],
 )
 
 const isAtmosphericView = computed(() => activeView.value !== 'home')
-
-const isMicaTranslucentSettings = computed(
-  () =>
-    activeView.value === 'settings' &&
-    (activeMaterial.value === 'mica' || activeMaterial.value === 'acrylic') &&
-    !api.isPreview,
-)
 
 const bgTransitionKey = computed(() => {
   const url = activeBackground.value?.dataUrl || ''
@@ -97,13 +87,11 @@ const topbarSegmentedValue = computed<string>(() =>
   activeView.value === 'settings' ? settingsScope.value : activeGameId.value,
 )
 
-// Always enforce unified Dark Optical Fluent theme & sync window material
+// Sync active game attribute to document root
 watch(
-  [activeMaterial, activeGameId],
-  ([material, gameId]) => {
+  activeGameId,
+  (gameId) => {
     const root = document.documentElement
-    root.setAttribute('data-theme', 'dark')
-    root.setAttribute('data-material', material)
     root.setAttribute('data-game', gameId || 'genshin')
     if (api.isPreview) {
       root.setAttribute('data-preview', 'true')
@@ -335,7 +323,6 @@ onBeforeUnmount(() => {
       class="shared-backdrop"
       :class="{
         'is-atmospheric': isAtmosphericView,
-        'is-mica-settings': isMicaTranslucentSettings,
       }"
       aria-hidden="true"
     >

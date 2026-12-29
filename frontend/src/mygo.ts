@@ -25,7 +25,6 @@ export interface Capabilities {
 export interface Config {
   schemaVersion: number;
   lastGame: string;
-  theme: string;
   window: WindowConfig;
   download: DownloadConfig;
   games: Record<string, GameConfig>;
@@ -35,7 +34,6 @@ export interface DetectResult {
   gameId: string;
   found: boolean;
   gameDir: string;
-  launcherPath: string;
   source?: string;
 }
 
@@ -55,7 +53,6 @@ export interface GachaSummary {
 
 export interface GameConfig {
   gameDir: string;
-  launcherPath: string;
   runAsAdmin: boolean;
   borderless: boolean;
   width: number;
@@ -78,7 +75,6 @@ export interface GameStatus {
   running: boolean;
   gameDir: string;
   exePath: string;
-  launcherPath: string;
   version: string;
   error?: string;
 }
@@ -159,7 +155,6 @@ export interface WindowConfig {
   closeAction: string;
   afterLaunch: string;
   reopenAfterGameExit: boolean;
-  material: string;
 }
 
 // ---- Services ----
@@ -180,11 +175,13 @@ export const ConfigService = {
   listGames: bind<[], GameMeta[]>("ConfigService.ListGames", () => []),
   /** OpenDataDir opens the portable data directory in Windows Explorer. */
   openDataDir: bind<[], void>("ConfigService.OpenDataDir", () => []),
+  /** OpenExternalURL opens an http(s) URL in the system default browser. */
+  openExternalURL: bind<[string], void>("ConfigService.OpenExternalURL", (rawURL: string) => [rawURL]),
   /** PickDirectory opens a native directory selection dialog. */
   pickDirectory: bind<[string], string>("ConfigService.PickDirectory", (title: string) => [title]),
   /** PickFile opens a native file selection dialog optionally filtered by extension (e.g. "exe" or ".json"). */
   pickFile: bind<[string, string], string>("ConfigService.PickFile", (title: string, filterExt: string) => [title, filterExt]),
-  /** SaveConfig normalizes and atomically persists cfg, updating the window theme/frame if changed. */
+  /** SaveConfig normalizes and atomically persists cfg. */
   saveConfig: bind<[Config], Config>("ConfigService.SaveConfig", (cfg: Config) => [cfg]),
 } as const;
 
@@ -208,8 +205,6 @@ export const LauncherService = {
   launchGame: bind<[LaunchOptions], string>("LauncherService.LaunchGame", (opts: LaunchOptions) => [opts]),
   /** OpenGameDir opens the configured game installation directory in Windows Explorer. */
   openGameDir: bind<[string], void>("LauncherService.OpenGameDir", (gameID: string) => [gameID]),
-  /** OpenOfficialLauncher opens the official launcher executable for gameID. */
-  openOfficialLauncher: bind<[string], void>("LauncherService.OpenOfficialLauncher", (gameID: string) => [gameID]),
   /**
    * UninstallGame launches the official uninstaller if present, or removes the verified game
    * directory when confirmDeleteDir is true.
@@ -271,11 +266,6 @@ export const UpdaterService = {
   updateGame: bind<[string, Channel<TaskProgress>], void>("UpdaterService.UpdateGame", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
   /** VerifyAndRepair verifies game files and repairs missing or corrupted files for gameID. */
   verifyAndRepair: bind<[string, Channel<TaskProgress>], void>("UpdaterService.VerifyAndRepair", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
-  /**
-   * VerifyIntegrity performs a strictly read-only integrity check of game files for gameID
-   * without downloading or modifying any files.
-   */
-  verifyIntegrity: bind<[string, Channel<TaskProgress>], void>("UpdaterService.VerifyIntegrity", (gameID: string, ch: Channel<TaskProgress>) => [gameID, ch]),
 } as const;
 
 /** BackgroundService fetches, caches, and exposes per-game background images. */

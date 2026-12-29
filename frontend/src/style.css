@@ -50,22 +50,6 @@ textarea,
   -webkit-user-select: text;
 }
 
-/* Native Win11 Mica / Acrylic transparency foundation */
-:root[data-material='mica']:not([data-preview='true']),
-:root[data-material='mica']:not([data-preview='true']) body,
-:root[data-material='mica']:not([data-preview='true']) #app,
-:root[data-material='acrylic']:not([data-preview='true']),
-:root[data-material='acrylic']:not([data-preview='true']) body,
-:root[data-material='acrylic']:not([data-preview='true']) #app {
-  background-color: transparent;
-}
-
-:root[data-material='solid'],
-:root[data-material='solid'] body,
-:root[data-material='solid'] #app {
-  background-color: var(--ae-bg-base);
-}
-
 /* Zero-layout-width scrollbars (smooth wheel/trackpad/keyboard scroll stays active without shifting viewport width) */
 * {
   scrollbar-width: none;

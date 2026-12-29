@@ -72,7 +72,6 @@ func (m *mockGame) Launch(cfg config.GameConfig, opts model.LaunchOptions) (int,
 	}
 	return m.launchPID, nil
 }
-func (m *mockGame) OpenOfficialLauncher(_ config.GameConfig) error { return nil }
 func (m *mockGame) RegisterLaunchFlags(fs *flag.FlagSet, extra map[string]any) {
 	if m.registerFlags != nil {
 		m.registerFlags(fs, extra)
@@ -150,9 +149,8 @@ func (f *testNestedIntFlag) Set(s string) error {
 
 func baseGenshinConfig() config.GameConfig {
 	return config.GameConfig{
-		GameDir:      `C:\Games\Genshin`,
-		LauncherPath: `C:\Games\launcher.exe`,
-		RunAsAdmin:   true,
+		GameDir:    `C:\Games\Genshin`,
+		RunAsAdmin: true,
 		Borderless:   true,
 		Width:        2560,
 		Height:       1440,

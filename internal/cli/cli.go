@@ -86,9 +86,6 @@ func runWithWriters(args []string, store *config.Store, reg *games.Registry, std
 		det := g.Detect()
 		if det.Found {
 			mergedCfg.GameDir = det.GameDir
-			if mergedCfg.LauncherPath == "" {
-				mergedCfg.LauncherPath = det.LauncherPath
-			}
 		}
 	}
 	if mergedCfg.GameDir == "" {

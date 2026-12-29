@@ -20,7 +20,6 @@ func (s *stubGame) Status(_ config.GameConfig) model.GameStatus         { return
 func (s *stubGame) Launch(_ config.GameConfig, _ model.LaunchOptions) (int, error) {
 	return 0, nil
 }
-func (s *stubGame) OpenOfficialLauncher(_ config.GameConfig) error      { return nil }
 func (s *stubGame) RegisterLaunchFlags(_ *flag.FlagSet, _ map[string]any) {}
 
 func TestRegistryRegisterGetAndSort(t *testing.T) {
